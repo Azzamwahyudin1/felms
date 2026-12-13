@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useKelas } from "./useKelas";
 
 /* Ikon SVG lokal (tanpa pustaka ikon, agar tidak ada risiko dua salinan React) */
 const Ico = ({ size = 18, children }) => (
@@ -265,24 +266,75 @@ function MuridHome({ c }) {
   );
 }
 
+const fullRow = { gridColumn: "1/-1" };
+
+function KelasCard({ kelas, onOpen }) {
+  return (
+    <div className="card">
+      <div style={{ display: "flex", justifyContent: "space-between" }}>
+        <span className="kode">{kelas.kode}</span>
+        {kelas.terdaftar && <Badge t="s">Terdaftar</Badge>}
+      </div>
+      <h2 style={{ margin: "12px 0 4px" }}>{kelas.nama}</h2>
+      <p className="mut sm">Oleh {kelas.pengajar}</p>
+      <p className="sm" style={{ margin: "10px 0 14px" }}>{kelas.deskripsi}</p>
+      <button type="button" className="btn" onClick={onOpen}>
+        Buka kelas
+      </button>
+    </div>
+  );
+}
+
 function Katalog({ c }) {
   const [q, setQ] = useState("");
-  const l = c.kelas.filter((k) => (k.nama + k.peng).toLowerCase().includes(q.toLowerCase()));
-  return (
-    <Shell c={c} active="/m/katalog"><div className="wrap">
-      <div className="hd"><div><h1>Cari kelas</h1><p className="mut">Cari berdasarkan nama kelas atau nama pengajar.</p></div></div>
-      <div style={{ display: "flex", gap: 10, marginBottom: 18 }}><input className="in" placeholder="Contoh: Python atau Sinta" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <div className="grid">
-        {l.length ? l.map((k) => (
-          <div className="card" key={k.id}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span className="kode">{k.kode}</span>{k.mine ? <Badge t="s">Terdaftar</Badge> : null}</div>
-            <h2 style={{ margin: "12px 0 4px" }}>{k.nama}</h2><p className="mut sm">Oleh {k.peng}</p><p className="sm" style={{ margin: "10px 0 14px" }}>{k.desk}</p>
-            {k.mine ? <button className="btn" onClick={() => c.go("/m/kelas/" + k.id)}>Buka kelas</button>
-              : <button className="btn ok" onClick={() => { c.setKelas(c.kelas.map((x) => x.id === k.id ? { ...x, mine: 1 } : x)); c.toast("Berhasil bergabung ke " + k.nama); }}>Daftar ke kelas</button>}
-          </div>
-        )) : <div className="empty" style={{ gridColumn: "1/-1" }}>Tidak ada kelas yang cocok. Coba kata kunci lain.</div>}
+  const { data, loading, error, retry } = useKelas(q);
+
+  let content;
+  if (loading) {
+    content = <div className="empty" style={fullRow}>Sedang mencari kelas...</div>;
+  } else if (error) {
+    content = (
+      <div className="err" role="alert" style={fullRow}>
+        {error}{" "}
+        <button type="button" className="btn" onClick={retry}>Coba lagi</button>
       </div>
-    </div></Shell>
+    );
+  } else if (!data.length) {
+    content = (
+      <div className="empty" style={fullRow}>
+        Tidak ada kelas yang cocok. Coba kata kunci lain.
+      </div>
+    );
+  } else {
+    content = data.map((k) => (
+      <KelasCard key={k.id} kelas={k} onOpen={() => c.go(`/m/kelas/${k.id}`)} />
+    ));
+  }
+
+  return (
+    <Shell c={c} active="/m/katalog">
+      <div className="wrap">
+        <div className="hd">
+          <div>
+            <h1>Cari kelas</h1>
+            <p className="mut">Cari berdasarkan nama kelas atau kode kelas.</p>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 10, marginBottom: 18 }}>
+          <input
+            className="in"
+            type="search"
+            aria-label="Cari kelas"
+            placeholder="Contoh: Python atau DSG-101"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+
+        <div className="grid">{content}</div>
+      </div>
+    </Shell>
   );
 }
 
@@ -301,6 +353,7 @@ function Tabs({ list, tab, setTab }) {
 
 function MuridKelas({ c, id }) {
   const k = c.kelas.find((x) => x.id == id), t = c.tab;
+  if (!k) return <Shell c={c} active="/m/kelas"><div className="empty">Detail kelas ini belum tersambung ke server.</div></Shell>;
   return (
     <Shell c={c} active="/m/kelas"><div className="wrap">
       <A c={c} to="/m/kelas" className="sm">← Kelas Saya</A>
