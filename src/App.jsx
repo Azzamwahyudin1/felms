@@ -1,4 +1,32 @@
-import React, { useState } from "react";
+﻿import React, { useEffect, useState } from "react";
+import {
+  authApi,
+  clearSession,
+  dashboardApi,
+  getStoredUser,
+  getToken,
+  kelasApi,
+  materiApi,
+  pendaftaranApi,
+  setSession,
+  tugasApi,
+} from "./service/index.js";
+import {
+  formatDateTime,
+  fromDateTimeLocal,
+  mergeMembersWithSubmissions,
+  toDateTimeLocal,
+  toKelas,
+  toLanjutMateri,
+  toMateri,
+  toMember,
+  toNilaiTerbaru,
+  toPendaftaran,
+  toPengumpulan,
+  toTenggat,
+  toTugas,
+  toUser,
+} from "./service/adapters.js";
 
 /* Ikon SVG lokal (tanpa pustaka ikon, agar tidak ada risiko dua salinan React) */
 const Ico = ({ size = 18, children }) => (
@@ -154,6 +182,14 @@ const A = ({ c, to, children, ...p }) => (
   <a href={"#" + to} {...p} onClick={(e) => { e.preventDefault(); c.go(to); }}>{children}</a>
 );
 const onEnter = (fn) => (e) => e.key === "Enter" && fn();
+const pesanError = (e) => {
+  if (e?.errors) {
+    const first = Object.values(e.errors)[0];
+    if (Array.isArray(first) && first.length) return String(first[0]);
+    if (first) return String(first);
+  }
+  return e?.message || "Terjadi kesalahan. Coba lagi.";
+};
 
 /* ---------- Doodle & coretan ---------- */
 const D = [
@@ -199,8 +235,9 @@ function Shell({ c, active, children }) {
   const items = nav.map(([I, l, to]) => (
     <button key={to} className={`nav ${active === to ? "on" : ""}`} onClick={() => c.go(to)}><I size={18} /><span>{l}</span></button>
   ));
-  const name = m ? "Dina Anggraini" : "Raka Pratama";
-  const nxt = c.tugas.find((t) => !t.sub && !t.late), nb = c.murid.filter((x) => x.k === "Sudah" && x.v == null).length;
+  const name = c.user?.nama_lengkap || (m ? "Murid" : "Pengajar");
+  const nxt = c.tenggat?.[0] || c.tugas.find((t) => !t.sub && !t.late);
+  const nb = c.dashboard?.ringkasan?.perlu_dinilai ?? c.murid.filter((x) => x.k === "Sudah" && x.v == null).length;
   return (
     <div id="app">
       <aside className="side">
@@ -235,31 +272,89 @@ function Shell({ c, active, children }) {
 
 function KCard({ k, m, c }) {
   const go = () => c.go(`/${m ? "m" : "p"}/kelas/${k.id}`);
-  const p = k.id === 1 ? c.prog : 0;
+  const p = k.progres ?? 0;
   return (
     <div className="card cl" tabIndex={0} onClick={go} onKeyDown={onEnter(go)}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <span className="kode">{k.kode}</span>{m ? <Status s={k.st} /> : <Badge>5 murid</Badge>}
+        <span className="kode">{k.kode}</span>{m ? <Status s={k.status} /> : <Badge>{k.jumlahMurid} murid</Badge>}
       </div>
       <h2 style={{ margin: "12px 0 4px" }}>{k.nama}</h2>
       <p className="mut sm">{m ? "Oleh " + k.peng : k.desk}</p>
       {m ? (<><div className="bar" style={{ marginTop: 14 }}><i style={{ width: p + "%" }} /></div><p className="sm mut" style={{ marginTop: 6 }}>{p}% materi dibuka</p></>)
-        : <p className="sm mut" style={{ marginTop: 12 }}>{c.materi.length} materi · {c.tugas.length} tugas</p>}
+        : <p className="sm mut" style={{ marginTop: 12 }}>{k.jumlahMateri} materi · {k.jumlahTugas} tugas</p>}
     </div>
   );
 }
 
 /* ---------- Auth ---------- */
 function Auth({ c, mode }) {
-  const [em, setEm] = useState(""), [pw, setPw] = useState(""), [rr, setRr] = useState("murid"), [er, setEr] = useState("");
   const reg = mode === "daftar", rs = mode === "reset";
-  const submit = () => {
-    if (!/^\S+@\S+\.\S+$/.test(em.trim())) return setEr("Format email belum benar. Contoh: nama@email.com");
-    if (!rs && !(pw.length >= 8 && /\d/.test(pw) && /[a-z]/i.test(pw))) return setEr("Password minimal 8 karakter dan memuat huruf serta angka.");
+  const [em, setEm] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [nm, setNm] = useState("");
+  const [ni, setNi] = useState("");
+  const [bid, setBid] = useState("");
+  const [rr, setRr] = useState("murid");
+  const [er, setEr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (busy) return;
     setEr("");
-    if (rs) { c.toast("Tautan reset dikirim ke " + em); return c.go("/masuk"); }
-    c.enter(reg ? rr : em.includes("raka") ? "pengajar" : "murid");
+
+    if (!/^\S+@\S+\.\S+$/.test(em.trim())) {
+      return setEr("Format email belum benar. Contoh: nama@email.com");
+    }
+
+    if (rs) {
+      setBusy(true);
+      try {
+        const res = await c.forgotPassword(em.trim());
+        c.toast(res || "Jika email terdaftar, tautan reset telah dikirim.");
+        c.go("/masuk");
+      } catch (e) {
+        setEr(pesanError(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!(pw.length >= 8 && /\d/.test(pw) && /[a-z]/i.test(pw))) {
+      return setEr("Password minimal 8 karakter dan memuat huruf serta angka.");
+    }
+
+    if (reg) {
+      if (!nm.trim()) return setEr("Nama lengkap wajib diisi.");
+      if (pw !== pw2) return setEr("Konfirmasi password belum sama.");
+      if (rr === "murid" && !ni.trim()) return setEr("Nomor induk wajib diisi untuk murid.");
+      if (rr === "pengajar" && !bid.trim()) return setEr("Bidang keahlian wajib diisi untuk pengajar.");
+    }
+
+    setBusy(true);
+    try {
+      if (reg) {
+        await c.register({
+          nama_lengkap: nm.trim(),
+          email: em.trim(),
+          password: pw,
+          password_confirmation: pw2,
+          role: rr,
+          ...(rr === "murid" ? { nomor_induk: ni.trim() } : {}),
+          ...(rr === "pengajar" ? { bidang_keahlian: bid.trim() } : {}),
+        });
+        c.toast("Akun berhasil dibuat.");
+      } else {
+        await c.login(em.trim(), pw);
+      }
+    } catch (e) {
+      setEr(pesanError(e));
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <div className="auth">
       <Doodles light />
@@ -269,15 +364,21 @@ function Auth({ c, mode }) {
         <p className="mut sm" style={{ marginTop: 4 }}>{rs ? "Kami kirim tautan reset ke email terdaftar." : reg ? "Pilih peran Anda. Peran tidak bisa diubah setelah daftar." : "Belajar dan mengajar secara mandiri, kapan saja."}</p>
         {reg && (<>
           <div className="seg">{["murid", "pengajar"].map((r) => <button key={r} className={rr === r ? "on" : ""} onClick={() => setRr(r)}>{r === "murid" ? "Murid" : "Pengajar"}</button>)}</div>
-          <label htmlFor="nm">Nama lengkap</label><input id="nm" className="in" autoComplete="name" />
+          <label htmlFor="nm">Nama lengkap</label>
+          <input id="nm" className="in" autoComplete="name" value={nm} onChange={(e) => setNm(e.target.value)} />
         </>)}
         <label htmlFor="em">Email</label>
         <input id="em" className="in" type="email" placeholder="nama@email.com" value={em} onChange={(e) => setEm(e.target.value)} />
         {!rs && (<><label htmlFor="pw">Password</label>
           <input id="pw" className="in" type="password" placeholder="Minimal 8 karakter, huruf dan angka" value={pw} onChange={(e) => setPw(e.target.value)} /></>)}
-        {reg && (<><label htmlFor="x1">{rr === "murid" ? "Nomor induk" : "Bidang keahlian"}</label><input id="x1" className="in" /></>)}
+        {reg && (<>
+          <label htmlFor="pw2">Konfirmasi password</label>
+          <input id="pw2" className="in" type="password" placeholder="Ulangi password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+          <label htmlFor="x1">{rr === "murid" ? "Nomor induk" : "Bidang keahlian"}</label>
+          <input id="x1" className="in" value={rr === "murid" ? ni : bid} onChange={(e) => (rr === "murid" ? setNi(e.target.value) : setBid(e.target.value))} />
+        </>)}
         <div className="err" role="alert">{er}</div>
-        <button className="btn p" style={{ width: "100%", marginTop: 16 }} onClick={submit}>{rs ? "Kirim tautan reset" : reg ? "Daftar" : "Masuk"}</button>
+        <button className="btn p" style={{ width: "100%", marginTop: 16 }} onClick={submit} disabled={busy}>{busy ? "Memproses…" : rs ? "Kirim tautan reset" : reg ? "Daftar" : "Masuk"}</button>
         <p className="sm mut" style={{ marginTop: 16, textAlign: "center" }}>
           {rs ? <A c={c} to="/masuk">Kembali ke halaman masuk</A> : reg ? <>Sudah punya akun? <A c={c} to="/masuk">Masuk</A></> : <><A c={c} to="/reset">Lupa password?</A> · <A c={c} to="/daftar">Daftar akun</A></>}
         </p>
@@ -288,36 +389,42 @@ function Auth({ c, mode }) {
 
 /* ---------- Murid ---------- */
 function MuridHome({ c }) {
-  const nx = c.tugas.find((t) => !t.sub && !t.late), ni = c.materi.findIndex((x) => !x.d);
+  const r = c.dashboard?.ringkasan || {};
+  const p = c.dashboard?.progres_materi || {};
+  const nx = c.tenggat?.[0] || null;
+  const lanjut = c.lanjutMateri;
+  const namaDepan = (c.user?.nama_lengkap || "Murid").split(" ")[0];
   return (
     <Shell c={c} active="/m"><div className="wrap">
-      <h1 className="greet">Halo, <span className="nm"><mark>Dina</mark><Under /></span>.</h1>
+      <h1 className="greet">Halo, <span className="nm"><mark>{namaDepan}</mark><Under /></span>.</h1>
       <p className="mut" style={{ maxWidth: 460, margin: "6px 0 22px" }}>Langkah berikutnya, tenggat, dan progres belajar Anda selalu ada di sini.</p>
       <div className="hero"><Arcs note="Semangat belajar!" /><div>
         <div className="lbl">Langkah berikutnya</div>
-        <h2>{ni >= 0 ? `Lanjutkan materi “${c.materi[ni].t}”` : "Semua materi sudah dibuka"}</h2>
+        <h2>{lanjut ? `Lanjutkan materi “${lanjut.t}”` : "Semua materi sudah dibuka"}</h2>
         <p className="mut">{nx ? `Selesaikan materi, lalu kumpulkan tugas “${nx.t}” sebelum tenggat.` : "Tidak ada tugas yang menunggu."}</p>
         {nx && <p className="cd" style={{ margin: "14px 0" }}>Sebelum <b>{nx.due}</b></p>}
-        <button className="btn p" onClick={() => { if (ni >= 0) c.setCur(ni); c.go("/m/belajar"); }}>Lanjutkan belajar →</button>
+        <button className="btn p" onClick={() => { if (lanjut) { c.bukaKelas(lanjut.idKelas); c.go("/m/belajar"); } else c.go("/m/kelas"); }}>Lanjutkan belajar →</button>
       </div></div>
       <div style={{ marginBottom: 26 }}>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><h3>Status belajar</h3><Badge t="i">Berlangsung</Badge></div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><h3>Status belajar</h3><Badge t="i">{r.tugas_belum_dikumpulkan ? "Berlangsung" : "Selesai"}</Badge></div>
         <p className="mut sm" style={{ margin: "8px 0 4px" }}>Ringkasan progres Anda di semua kelas.</p>
-        <div className="ck"><span className="bx">✓</span><div className="g1"><h2>Profil <Badge t="s">Lengkap</Badge></h2><p className="mut sm">Dina Anggraini · 2201001</p></div><A c={c} to="/profil">Ubah profil</A></div>
-        <div className="ck"><span className="bx">✓</span><div className="g1"><h2>Kelas <Badge t="s">Terdaftar</Badge></h2><p className="mut sm">2 kelas · {c.materi.filter((x) => x.d).length} dari {c.materi.length} materi dibuka di kelas aktif</p></div><A c={c} to="/m/kelas">Lihat kelas</A></div>
-        <div className="ck w"><span className="bx">03</span><div className="g1"><h2>Tugas <Badge t="w">Menunggu pengumpulan</Badge></h2><p className="mut sm">{c.tugas.filter((t) => !t.sub).length} tugas belum dikumpulkan · {nx ? "terdekat " + nx.due : "tidak ada tenggat"}</p></div><A c={c} to={"/m/tugas/" + (nx ? nx.id : 1)}>Buka tugas →</A></div>
+        <div className="ck"><span className="bx">✓</span><div className="g1"><h2>Profil <Badge t="s">Lengkap</Badge></h2><p className="mut sm">{c.user?.nama_lengkap || "–"} · {c.user?.nomor_induk || "–"}</p></div><A c={c} to="/profil">Ubah profil</A></div>
+        <div className="ck"><span className="bx">✓</span><div className="g1"><h2>Kelas <Badge t="s">Terdaftar</Badge></h2><p className="mut sm">{r.total_kelas ?? c.myKelas.length} kelas · {p.materi_selesai ?? 0} dari {p.total_materi ?? 0} materi dibuka</p></div><A c={c} to="/m/kelas">Lihat kelas</A></div>
+        <div className="ck w"><span className="bx">{String(r.tugas_belum_dikumpulkan ?? 0).padStart(2, "0")}</span><div className="g1"><h2>Tugas <Badge t="w">Menunggu pengumpulan</Badge></h2><p className="mut sm">{r.tugas_belum_dikumpulkan ?? 0} tugas belum dikumpulkan · {nx ? "terdekat " + nx.due : "tidak ada tenggat"}</p></div><A c={c} to={nx ? "/m/tugas/" + nx.id : "/m/kelas"}>Buka tugas →</A></div>
       </div>
       <div className="two">
         <div><h2 style={{ marginBottom: 12 }}>Kelas Saya</h2><div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(240px,1fr))" }}>{c.myKelas.map((k) => <KCard key={k.id} k={k} m c={c} />)}</div></div>
         <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
           <div className="card h"><div style={{ padding: "16px 18px 10px" }}><h2>Tenggat terdekat</h2></div>
-            {c.tugas.filter((t) => !t.sub).map((t) => (
+            {c.tenggat.length ? c.tenggat.map((t) => (
               <div key={t.id} className="row cl" onClick={() => c.go("/m/tugas/" + t.id)}>
-                <div className="g1"><h3>{t.t}</h3><p className="sm mut">{t.due}</p></div>{t.late ? <Badge t="e">Lewat</Badge> : <Badge t="i">Terbuka</Badge>}
-              </div>))}
+                <div className="g1"><h3>{t.t}</h3><p className="sm mut">{t.kelasNama} · {t.due}</p></div>{t.late ? <Badge t="e">Lewat</Badge> : <Badge t="i">Terbuka</Badge>}
+              </div>)) : <div className="empty">Tidak ada tugas yang menunggu.</div>}
           </div>
           <div className="card h"><div style={{ padding: "16px 18px 10px" }}><h2>Nilai terbaru</h2></div>
-            <div className="row"><div className="g1"><h3>Analisis tata letak</h3><p className="sm mut">Dasar Desain Antarmuka</p></div><b>88<span className="mut sm">/100</span></b></div>
+            {c.nilaiTerbaru.length ? c.nilaiTerbaru.map((n) => (
+              <div className="row" key={n.id}><div className="g1"><h3>{n.t}</h3><p className="sm mut">{n.kelasNama}</p></div><b>{n.nilai}<span className="mut sm">/{n.max}</span></b></div>
+            )) : <div className="empty">Belum ada nilai.</div>}
           </div>
         </div>
       </div>
@@ -327,7 +434,14 @@ function MuridHome({ c }) {
 
 function Katalog({ c }) {
   const [q, setQ] = useState("");
-  const l = c.kelas.filter((k) => (k.nama + k.peng).toLowerCase().includes(q.toLowerCase()));
+  const l = c.katalog.filter((k) => (k.nama + k.peng).toLowerCase().includes(q.toLowerCase()));
+  const join = async (k) => {
+    try {
+      await c.gabungKelas(k);
+    } catch (e) {
+      c.toast(pesanError(e));
+    }
+  };
   return (
     <Shell c={c} active="/m/katalog"><div className="wrap">
       <div className="hd"><div><h1>Cari kelas</h1><p className="mut">Cari berdasarkan nama kelas atau nama pengajar.</p></div></div>
@@ -335,10 +449,11 @@ function Katalog({ c }) {
       <div className="grid">
         {l.length ? l.map((k) => (
           <div className="card" key={k.id}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span className="kode">{k.kode}</span>{k.mine ? <Badge t="s">Terdaftar</Badge> : null}</div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span className="kode">{k.kode}</span>{k.sudahTerdaftar ? <Badge t="s">Terdaftar</Badge> : null}</div>
             <h2 style={{ margin: "12px 0 4px" }}>{k.nama}</h2><p className="mut sm">Oleh {k.peng}</p><p className="sm" style={{ margin: "10px 0 14px" }}>{k.desk}</p>
-            {k.mine ? <button className="btn" onClick={() => c.go("/m/kelas/" + k.id)}>Buka kelas</button>
-              : <button className="btn ok" onClick={() => { c.setKelas(c.kelas.map((x) => x.id === k.id ? { ...x, mine: 1 } : x)); c.toast("Berhasil bergabung ke " + k.nama); }}>Daftar ke kelas</button>}
+            <p className="sm mut" style={{ marginBottom: 12 }}>{k.jumlahMurid} murid · {k.jumlahMateri} materi · {k.jumlahTugas} tugas</p>
+            {k.sudahTerdaftar ? <button className="btn" onClick={() => c.go("/m/kelas/" + k.id)}>Buka kelas</button>
+              : <button className="btn ok" onClick={() => join(k)}>Daftar ke kelas</button>}
           </div>
         )) : <div className="empty" style={{ gridColumn: "1/-1" }}>Tidak ada kelas yang cocok. Coba kata kunci lain.</div>}
       </div>
@@ -360,27 +475,28 @@ function Tabs({ list, tab, setTab }) {
 }
 
 function MuridKelas({ c, id }) {
-  const k = c.kelas.find((x) => x.id == id), t = c.tab;
+  const k = (c.kelasAktif?.id == id ? c.kelasAktif : c.myKelas.find((x) => x.id == id)) || { kode: "–", nama: "Memuat kelas…", peng: "–", status: "belum" };
+  const t = c.tab;
   return (
     <Shell c={c} active="/m/kelas"><div className="wrap">
       <A c={c} to="/m/kelas" className="sm">← Kelas Saya</A>
       <div className="hd" style={{ marginTop: 10 }}>
-        <div><span className="kode">{k.kode}</span><h1 style={{ marginTop: 8 }}>{k.nama}</h1><p className="mut sm">Pengajar: {k.peng} · Status belajar: <Status s={k.st} /></p></div>
-        <button className="btn p" onClick={() => c.go("/m/belajar")}>Lanjutkan belajar</button>
+        <div><span className="kode">{k.kode}</span><h1 style={{ marginTop: 8 }}>{k.nama}</h1><p className="mut sm">Pengajar: {k.peng} · Status belajar: <Status s={k.status} /></p></div>
+        <button className="btn p" onClick={() => { c.bukaKelas(k.id); c.go("/m/belajar"); }}>Lanjutkan belajar</button>
       </div>
       <div className="card"><div style={{ display: "flex", justifyContent: "space-between" }} className="sm"><b>Progres materi</b><span>{c.prog}%</span></div><div className="bar" style={{ marginTop: 8 }}><i style={{ width: c.prog + "%" }} /></div></div>
       <Tabs list={["materi", "tugas", "nilai"]} tab={t} setTab={c.setTab} />
-      {t === "materi" && <div className="card h">{c.materi.map((m, i) => (
+      {t === "materi" && <div className="card h">{c.materi.length ? c.materi.map((m, i) => (
         <div key={m.id} className="row cl" onClick={() => { c.setCur(i); c.go("/m/belajar"); }}>
-          <span className={`dot ${m.d ? "d" : ""}`}>{m.d ? "✓" : ""}</span><div className="g1"><h3>{m.t}</h3></div><Badge>{JL[m.j]}</Badge>
-        </div>))}</div>}
-      {t === "tugas" && <div className="card h">{c.tugas.map((x) => (
+          <span className={`dot ${m.selesai ? "d" : ""}`}>{m.selesai ? "✓" : ""}</span><div className="g1"><h3>{m.t}</h3></div><Badge>{JL[m.j]}</Badge>
+        </div>)) : <div className="empty">Belum ada materi di kelas ini.</div>}</div>}
+      {t === "tugas" && <div className="card h">{c.tugas.length ? c.tugas.map((x) => (
         <div key={x.id} className="row cl" onClick={() => c.go("/m/tugas/" + x.id)}>
           <div className="g1"><h3>{x.t}</h3><p className="sm mut">Tenggat {x.due}</p></div>
           {x.sub ? <Badge t="s">Terkumpul</Badge> : x.late ? <Badge t="e">Lewat tenggat</Badge> : <Badge>Belum dikumpulkan</Badge>}
-        </div>))}</div>}
+        </div>)) : <div className="empty">Belum ada tugas di kelas ini.</div>}</div>}
       {t === "nilai" && <div className="card h tw"><table><thead><tr><th>Tugas</th><th>Dikumpulkan</th><th>Nilai</th></tr></thead><tbody>
-        {c.tugas.map((x) => <tr key={x.id}><td>{x.t}</td><td>{x.sub ? "11 Des 2026" : "–"}</td><td>{x.nilai != null ? <><b>{x.nilai}</b> / {x.max}</> : x.sub ? <Badge>Belum dinilai</Badge> : "–"}</td></tr>)}
+        {c.tugas.map((x) => <tr key={x.id}><td>{x.t}</td><td>{x.sub ? formatDateTime(x.waktuKumpul) : "–"}</td><td>{x.nilai != null ? <><b>{x.nilai}</b> / {x.max}</> : x.sub ? <Badge>Belum dinilai</Badge> : "–"}</td></tr>)}
       </tbody></table></div>}
     </div></Shell>
   );
@@ -389,44 +505,50 @@ function MuridKelas({ c, id }) {
 function Reader({ c }) {
   const { materi, cur, setCur, col, setCol } = c, [q, setQ] = useState("");
   const m = materi[cur];
-  if (!m) return <div className="rp"><div className="empty">Belum ada materi di kelas ini. <button className="btn" onClick={() => c.go("/m/kelas/1")}>Kembali ke kelas</button></div></div>;
-  const done = () => {
-    c.setMateri(materi.map((x, i) => (i === cur ? { ...x, d: 1 } : x)));
-    cur < materi.length - 1 ? setCur(cur + 1) : c.toast("Semua materi sudah dibuka");
+  const kelasId = c.kelasAktif?.id;
+  if (!m) return <div className="rp"><div className="empty">Belum ada materi di kelas ini. <button className="btn" onClick={() => c.go(kelasId ? "/m/kelas/" + kelasId : "/m/kelas")}>Kembali ke kelas</button></div></div>;
+  const done = async () => {
+    try {
+      if (!m.selesai) await c.tandaiMateri(m.id, true);
+      if (cur < materi.length - 1) setCur(cur + 1);
+      else c.toast(m.selesai ? "Semua materi sudah dibuka" : "Materi terakhir ditandai selesai");
+    } catch (e) {
+      c.toast(pesanError(e));
+    }
   };
   return (
     <div className={`rd ${col ? "c" : ""}`} style={{ background: "var(--bg)" }}>
       <div className="rbd" onClick={() => setCol(true)} />
       <aside className="rs">
-        <button className="btn sm g" onClick={() => c.go("/m/kelas/1")}>← Kembali ke kelas</button>
-        <h2 style={{ margin: "12px 0 4px" }}>Dasar Desain Antarmuka</h2>
+        <button className="btn sm g" onClick={() => c.go(kelasId ? "/m/kelas/" + kelasId : "/m/kelas")}>← Kembali ke kelas</button>
+        <h2 style={{ margin: "12px 0 4px" }}>{c.kelasAktif?.nama || "Materi"}</h2>
         <div className="bar"><i style={{ width: c.prog + "%" }} /></div>
         <p className="sm mut" style={{ margin: "6px 0 12px" }}>{c.prog}% selesai</p>
         <input className="in" placeholder="Cari materi" aria-label="Cari materi" style={{ marginBottom: 10 }} value={q} onChange={(e) => setQ(e.target.value)} />
         {materi.map((x, i) => x.t.toLowerCase().includes(q.toLowerCase()) && (
           <button key={x.id} className={`mi ${i === cur ? "on" : ""}`} onClick={() => { setCur(i); if (window.innerWidth < 821) setCol(true); }}>
-            <span className={`dot ${x.d ? "d" : ""}`}>{x.d ? "✓" : ""}</span><span>{x.t}</span>
+            <span className={`dot ${x.selesai ? "d" : ""}`}>{x.selesai ? "✓" : ""}</span><span>{x.t}</span>
           </button>))}
       </aside>
       <section className="rp"><div className="read">
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
           <button className="btn sm" onClick={() => setCol(!col)}><Menu size={16} /> Daftar materi</button><Badge>{JL[m.j]}</Badge>
+          {m.selesai && <Badge t="s">Selesai</Badge>}
         </div>
         <h1>{m.t}</h1>
         {m.j === "PDF" && (<><div className="pdf"><div className="tb"><span>{m.t}.pdf</span><span>Halaman 1 / 12</span></div>
           <div className="pg"><div className="ln" style={{ width: "55%", height: 16, background: "#CBD5E1" }} />{[...Array(6)].map((_, i) => <div key={i} className="ln" />)}<div className="ln" style={{ width: "70%" }} /><div className="ln" style={{ width: "90%" }} /></div></div>
-          <button className="btn" onClick={() => c.openUrl(m.v)}>Buka PDF di tab baru</button></>)}
-        {m.j === "TAUTAN" && (<><div className="card" style={{ marginBottom: 16 }}><p className="mut sm">Tautan eksternal</p><h2 style={{ margin: "4px 0 12px" }}>{m.v || "W3C – Pengantar aksesibilitas web"}</h2><button className="btn p" onClick={() => c.openUrl(m.v)}>Buka tautan</button></div>
-          <p>Baca panduan ini, lalu catat tiga hal yang paling berpengaruh pada desain Anda.</p></>)}
-        {m.j === "TEKS" && m.v && m.v.split("\n").filter(Boolean).map((l, i) => <p key={i}>{l}</p>)}
-        {m.j === "TEKS" && !m.v && (<>
-          <p>Desain yang baik membuat orang paham apa yang harus dilakukan tanpa membaca petunjuk. Tiga prinsip yang kita pakai di kelas ini: konsistensi, hierarki, dan kontras.</p>
-          <p><b>Konsistensi.</b> Elemen yang sama berperilaku sama di mana pun muncul. Satu tombol utama per layar membantu pengguna menemukan langkah berikutnya.</p>
-          <pre>{":root {\n  --warna-utama: #2563EB;\n  --jarak-dasar: 8px;\n}\n.tombol { padding: calc(var(--jarak-dasar) * 1.5); }"}</pre>
-          <p><b>Hierarki.</b> Ukuran, berat huruf, dan jarak memberi tahu mata apa yang dibaca lebih dulu.</p></>)}
+          <button className="btn" onClick={() => c.openUrl(m.fileUrl || m.v)}>Buka PDF di tab baru</button></>)}
+        {m.j === "TAUTAN" && (<><div className="card" style={{ marginBottom: 16 }}><p className="mut sm">Tautan eksternal</p><h2 style={{ margin: "4px 0 12px" }}>{m.v || "Tautan materi"}</h2><button className="btn p" onClick={() => c.openUrl(m.fileUrl || m.v)}>Buka tautan</button></div>
+          <p>Baca materi pada tautan tersebut, lalu catat hal penting yang Anda temukan.</p></>)}
+        {m.j === "TEKS" && m.isiTeks && m.isiTeks.split("\n").filter(Boolean).map((l, i) => <p key={i}>{l}</p>)}
+        {m.j === "TEKS" && !m.isiTeks && <p className="mut">Materi ini belum memiliki isi teks.</p>}
         <div className="rnav">
           <button className="btn" disabled={!cur} onClick={() => setCur(cur - 1)}>← Sebelumnya</button>
-          <button className="btn ok" onClick={done}>{cur < materi.length - 1 ? "Tandai selesai & lanjut →" : "Tandai selesai"}</button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {m.selesai && <button className="btn" onClick={() => c.tandaiMateri(m.id, false)}>Batalkan selesai</button>}
+            <button className="btn ok" onClick={done}>{m.selesai ? (cur < materi.length - 1 ? "Lanjut →" : "Sudah selesai") : cur < materi.length - 1 ? "Tandai selesai & lanjut →" : "Tandai selesai"}</button>
+          </div>
         </div>
       </div></section>
     </div>
@@ -434,25 +556,55 @@ function Reader({ c }) {
 }
 
 function TugasMurid({ c, id }) {
-  const t = c.tugas.find((x) => x.id == id);
-  const [lk, setLk] = useState(t.sub ? "https://drive.google.com/analisis-dina" : ""), [er, setEr] = useState("");
-  const send = () => {
+  const t = (c.tugasAktif?.id == id ? c.tugasAktif : c.tugas.find((x) => x.id == id));
+  const [lk, setLk] = useState("");
+  const [er, setEr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setLk(t?.tautan || "");
+    setEr("");
+  }, [t?.id, t?.tautan]);
+
+  if (!t) {
+    return (
+      <Shell c={c} active="/m/kelas"><div className="wrap" style={{ maxWidth: 720 }}>
+        <A c={c} to="/m/kelas" className="sm">← Kelas Saya</A>
+        <div className="empty" style={{ marginTop: 24 }}>Memuat tugas…</div>
+      </div></Shell>
+    );
+  }
+
+  const send = async () => {
+    if (busy) return;
     if (!/^https?:\/\/\S+\.\S+/.test(lk.trim())) return setEr("Masukkan tautan yang diawali https://");
-    c.setTugas(c.tugas.map((x) => (x.id === t.id ? { ...x, sub: 1 } : x)));
-    c.toast("Tugas berhasil dikumpulkan"); c.go("/m/kelas/1");
+    setEr("");
+    setBusy(true);
+    try {
+      await c.kumpulkanTugas(t.id, lk.trim());
+      c.toast(t.sub ? "Pengumpulan tugas diperbarui" : "Tugas berhasil dikumpulkan");
+    } catch (e) {
+      setEr(pesanError(e));
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const kelasId = t.kelasId || c.kelasAktif?.id;
+
   return (
     <Shell c={c} active="/m/kelas"><div className="wrap" style={{ maxWidth: 720 }}>
-      <A c={c} to="/m/kelas/1" className="sm">← Dasar Desain Antarmuka</A>
+      <A c={c} to={kelasId ? "/m/kelas/" + kelasId : "/m/kelas"} className="sm">← {t.kelasNama || c.kelasAktif?.nama || "Kelas"}</A>
       <div className="card" style={{ marginTop: 12 }}><h1>{t.t}</h1><p className="mut sm" style={{ margin: "6px 0 14px" }}>Tenggat {t.due} · Nilai maksimal {t.max}</p>
-        <p>{t.ins || "Pilih satu aplikasi yang sering Anda pakai. Jelaskan bagaimana tata letaknya mengarahkan perhatian pengguna, minimal tiga paragraf."}</p></div>
+        <p>{t.ins || "Belum ada instruksi untuk tugas ini."}</p></div>
       <div className="card" style={{ marginTop: 16 }}><h2>Pengumpulan Anda</h2>
-        {t.nilai != null ? <><p style={{ marginTop: 10 }}>Nilai: <b>{t.nilai}</b> / {t.max}</p><p className="sm mut">Sudah dinilai, pengumpulan tidak bisa diubah.</p></> : <>
+        {t.nilai != null ? <><p style={{ marginTop: 10 }}>Nilai: <b>{t.nilai}</b> / {t.max}</p>{t.fileUrl && <p className="sm"><a href={t.fileUrl} target="_blank" rel="noopener noreferrer">Buka pekerjaan yang dikumpulkan</a></p>}<p className="sm mut">Sudah dinilai, pengumpulan tidak bisa diubah.</p></> : <>
           {t.late && <p className="badge w" style={{ marginTop: 10 }}>Tenggat sudah lewat. Pengumpulan akan ditandai terlambat.</p>}
+          {t.sub && <p className="sm mut" style={{ marginTop: 10 }}>Terkumpul {formatDateTime(t.waktuKumpul)}{t.isTerlambat ? " (terlambat)" : ""}. Anda masih bisa memperbarui sebelum dinilai.</p>}
           <label htmlFor="lk">Tautan pekerjaan (Google Drive, dll.)</label>
           <input id="lk" className="in" placeholder="https://" value={lk} onChange={(e) => setLk(e.target.value)} />
           <div className="err">{er}</div>
-          <button className="btn p" style={{ marginTop: 14 }} onClick={send}>{t.sub ? "Perbarui pengumpulan" : "Kumpulkan tugas"}</button>
+          <button className="btn p" style={{ marginTop: 14 }} onClick={send} disabled={busy}>{busy ? "Menyimpan…" : t.sub ? "Perbarui pengumpulan" : "Kumpulkan tugas"}</button>
           <p className="sm mut" style={{ marginTop: 8 }}>Anda bisa memperbarui sebelum tugas dinilai.</p></>}
       </div>
     </div></Shell>
@@ -461,22 +613,25 @@ function TugasMurid({ c, id }) {
 
 /* ---------- Pengajar ---------- */
 function PHome({ c }) {
-  const bl = c.murid.filter((m) => m.k === "Sudah" && m.v == null);
+  const r = c.dashboard?.ringkasan || {};
+  const bl = c.dashboard?.perluDinilai || [];
+  const nama = c.user?.nama_lengkap || "Pengajar";
+  const tugasPertama = bl[0]?.tugas?.id_tugas;
   return (
     <Shell c={c} active="/p"><div className="wrap">
-      <h1 className="greet">Halo, <span className="nm"><mark>Pak Raka</mark><Under /></span>.</h1>
+      <h1 className="greet">Halo, <span className="nm"><mark>{nama}</mark><Under /></span>.</h1>
       <p className="mut" style={{ maxWidth: 460, margin: "6px 0 22px" }}>Ringkasan kelas, pengumpulan, dan nilai ada di sini.</p>
       <div className="hero"><Arcs note="Nilai dengan teliti ya!" /><div>
-        <div className="lbl">Langkah berikutnya</div><h2>Nilai {bl.length} pengumpulan yang menunggu</h2><p className="mut">Mulai dari tugas “Analisis tata letak aplikasi favorit”.</p>
-        <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}><button className="btn p" onClick={() => c.go("/p/tugas/1")}>Mulai menilai →</button><button className="btn" onClick={() => c.open("kelas")}>+ Buat kelas</button></div>
+        <div className="lbl">Langkah berikutnya</div><h2>Nilai {bl.length} pengumpulan yang menunggu</h2><p className="mut">{bl.length ? `Mulai dari tugas “${bl[0]?.tugas?.judul_tugas || "tugas terbaru"}”.` : "Semua pengumpulan sudah dinilai."}</p>
+        <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}><button className="btn p" onClick={() => c.go(tugasPertama ? "/p/tugas/" + tugasPertama : "/p/kelas")}>Mulai menilai →</button><button className="btn" onClick={() => c.open("kelas")}>+ Buat kelas</button></div>
       </div></div>
       <div className="stat">
-        {[["k-i", c.myKelas.length, "Kelas aktif"], ["k-s", c.murid.length, "Murid terdaftar"], ["k-w", bl.length, "Perlu dinilai"], ["k-e", c.murid.filter((m) => m.k === "Belum").length, "Belum mengumpulkan"]].map(([k, n, l]) => <div key={l} className={`card ${k}`}><b>{n}</b><span className="mut sm">{l}</span></div>)}
+        {[["k-i", r.total_kelas ?? c.myKelas.length, "Kelas aktif"], ["k-s", r.total_murid ?? 0, "Murid terdaftar"], ["k-w", r.perlu_dinilai ?? 0, "Perlu dinilai"], ["k-e", r.belum_mengumpulkan ?? 0, "Belum mengumpulkan"]].map(([k, n, l]) => <div key={l} className={`card ${k}`}><b>{n}</b><span className="mut sm">{l}</span></div>)}
       </div>
       <div className="two">
         <div><h2 style={{ marginBottom: 12 }}>Kelas Saya</h2><div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(240px,1fr))" }}>{c.myKelas.map((k) => <KCard key={k.id} k={k} c={c} />)}</div></div>
         <div className="card h"><div style={{ padding: "16px 18px 10px" }}><h2>Perlu dinilai</h2></div>
-          {bl.map((m) => <div key={m.n} className="row cl" onClick={() => c.go("/p/tugas/1")}><span className="av">{m.n[0]}</span><div className="g1"><h3>{m.n}</h3><p className="sm mut">{m.w}</p></div><span className="btn sm ok-s">Nilai</span></div>)}
+          {bl.length ? bl.map((m) => <div key={m.id} className="row cl" onClick={() => c.go("/p/tugas/" + (m.tugas?.id_tugas || ""))}><span className="av">{(m.muridNama || "?")[0]}</span><div className="g1"><h3>{m.muridNama}</h3><p className="sm mut">{formatDateTime(m.waktu)} · {m.tugas?.judul_tugas || ""}</p></div><span className="btn sm ok-s">Nilai</span></div>) : <div className="empty">Tidak ada pengumpulan yang menunggu.</div>}
         </div>
       </div>
     </div></Shell>
@@ -493,8 +648,9 @@ function PKelasList({ c }) {
 }
 
 function PKelas({ c, id }) {
-  const k = c.kelas.find((x) => x.id == id), t = c.tab === "nilai" ? "materi" : c.tab, a = c.materi;
-  const mv = (i, d) => { const b = [...a];[b[i], b[i + d]] = [b[i + d], b[i]]; c.setMateri(b); };
+  const k = (c.kelasAktif?.id == id ? c.kelasAktif : c.myKelas.find((x) => x.id == id)) || { kode: "–", nama: "Memuat kelas…" };
+  const t = c.tab === "nilai" ? "materi" : c.tab, a = c.materi;
+  const mv = (i, d) => c.pindahMateri(i, d);
   return (
     <Shell c={c} active="/p/kelas"><div className="wrap">
       <A c={c} to="/p/kelas" className="sm">← Kelas Saya</A>
@@ -505,76 +661,135 @@ function PKelas({ c, id }) {
       <Tabs list={["materi", "tugas", "murid"]} tab={t} setTab={c.setTab} />
       {t === "materi" && <>
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, gap: 8 }}><span className="mut sm">Urutan materi tampil sama seperti yang dilihat murid.</span><button className="btn p sm" onClick={() => c.open("materi")}>+ Tambah materi</button></div>
-        <div className="card h">{a.map((m, i) => (
-          <div className="row" key={m.id + "-" + i}><span className="mut sm" style={{ width: 20 }}>{i + 1}</span><div className="g1"><h3>{m.t}</h3></div><Badge>{JL[m.j]}</Badge>
+        <div className="card h">{a.length ? a.map((m, i) => (
+          <div className="row" key={m.id}><span className="mut sm" style={{ width: 20 }}>{i + 1}</span><div className="g1"><h3>{m.t}</h3></div><Badge>{JL[m.j]}</Badge>
             <button className="btn sm g" aria-label="Naikkan" disabled={!i} onClick={() => mv(i, -1)}>↑</button>
             <button className="btn sm g" aria-label="Turunkan" disabled={i >= a.length - 1} onClick={() => mv(i, 1)}>↓</button>
             <button className="btn sm wn-s" onClick={() => c.open("materi", m)}>Ubah</button>
-            <button className="btn sm dg-s" onClick={() => c.open("hapus", { kind: "materi", item: m })}>Hapus</button></div>))}</div></>}
+            <button className="btn sm dg-s" onClick={() => c.open("hapus", { kind: "materi", item: m })}>Hapus</button></div>)) : <div className="empty">Belum ada materi. Tambahkan materi pertama.</div>}</div></>}
       {t === "tugas" && <>
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}><button className="btn p sm" onClick={() => c.open("tugas")}>+ Buat tugas</button></div>
-        <div className="card h">{c.tugas.map((x) => <div key={x.id} className="row cl" onClick={() => c.go("/p/tugas/" + x.id)}><div className="g1"><h3>{x.t}</h3><p className="sm mut">Tenggat {x.due} · Maks {x.max}</p></div><Badge t="i">{x.id === 1 ? c.murid.filter((m) => m.k === "Sudah").length : 0} / {c.murid.length} terkumpul</Badge>
+        <div className="card h">{c.tugas.length ? c.tugas.map((x) => <div key={x.id} className="row cl" onClick={() => c.go("/p/tugas/" + x.id)}><div className="g1"><h3>{x.t}</h3><p className="sm mut">Tenggat {x.due} · Maks {x.max}</p></div><Badge t="i">{x.jumlahPengumpulan} / {c.murid.length} terkumpul</Badge>
           <button className="btn sm wn-s" onClick={(e) => { e.stopPropagation(); c.open("tugas", x); }}>Ubah</button>
-          <button className="btn sm dg-s" onClick={(e) => { e.stopPropagation(); c.open("hapus", { kind: "tugas", item: x }); }}>Hapus</button></div>)}</div></>}
+          <button className="btn sm dg-s" onClick={(e) => { e.stopPropagation(); c.open("hapus", { kind: "tugas", item: x }); }}>Hapus</button></div>) : <div className="empty">Belum ada tugas. Buat tugas pertama.</div>}</div></>}
       {t === "murid" && <div className="card h tw"><table><thead><tr><th>Nama</th><th>Nomor induk</th><th>Bergabung</th><th>Status belajar</th></tr></thead><tbody>
-        {c.murid.map((m) => <tr key={m.ni}><td><b>{m.n}</b></td><td>{m.ni}</td><td>{m.tg}</td><td><Status s={m.s} /></td></tr>)}</tbody></table></div>}
+        {c.murid.length ? c.murid.map((m) => <tr key={m.id}><td><b>{m.n}</b></td><td>{m.ni}</td><td>{m.tg}</td><td><Status s={m.s} /></td></tr>) : <tr><td colSpan={4}><div className="empty">Belum ada murid yang bergabung.</div></td></tr>}</tbody></table></div>}
     </div></Shell>
   );
 }
 
 function GradeRow({ m, c, max }) {
-  const [v, setV] = useState(m.v ?? ""), [er, setEr] = useState("");
-  const save = () => {
+  const [v, setV] = useState(m.v ?? ""), [er, setEr] = useState(""), [busy, setBusy] = useState(false);
+  const save = async () => {
     if (v === "" || isNaN(v) || +v < 0 || +v > max) return setEr(`Nilai harus antara 0 dan ${max}.`);
-    setEr(""); c.setMurid(c.murid.map((x) => (x.ni === m.ni ? { ...x, v: +v } : x))); c.toast("Nilai " + m.n + " disimpan");
+    if (!m.submissionId) return setEr("Murid ini belum mengumpulkan tugas.");
+    setEr("");
+    setBusy(true);
+    try {
+      await c.simpanNilai(m.submissionId, +v);
+      c.toast("Nilai " + m.n + " disimpan");
+    } catch (e) {
+      setEr(pesanError(e));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <tr>
-      <td><b>{m.n}</b></td>
+      <td><b>{m.n}</b><div className="sm mut">{m.ni}</div></td>
       <td>{m.k === "Sudah" ? (m.late ? <Badge t="w">Terlambat</Badge> : <Badge t="s">Terkumpul</Badge>) : <Badge>Belum</Badge>}</td>
-      <td>{m.w}</td><td>{m.k === "Sudah" ? <a href="#/p/tugas/1" onClick={(e) => { e.preventDefault(); c.openUrl(""); }}>Buka tautan</a> : "–"}</td>
+      <td>{m.w}</td>
+      <td>{m.k === "Sudah" && (m.fileUrl || m.tautan) ? <a href={m.fileUrl || m.tautan} target="_blank" rel="noopener noreferrer">Buka tautan</a> : "–"}</td>
       <td>{m.k === "Sudah" ? <><div style={{ display: "flex", gap: 6, alignItems: "center" }}>
         <input className="in" type="number" aria-label={"Nilai " + m.n} style={{ width: 84, minHeight: 34, padding: "5px 8px" }} value={v} onChange={(e) => setV(e.target.value)} />
-        <button className="btn sm ok" onClick={save}>Simpan</button></div><div className="err">{er}</div></> : "–"}</td>
+        <button className="btn sm ok" onClick={save} disabled={busy}>{busy ? "…" : "Simpan"}</button></div><div className="err">{er}</div></> : "–"}</td>
     </tr>
   );
 }
 
 function PTugas({ c, id }) {
   const [q, setQ] = useState(""), [f, setF] = useState("");
-  const t = c.tugas.find((x) => x.id == id) || c.tugas[0];
-  const rows = t.id !== 1 ? [] : c.murid.filter((m) => m.n.toLowerCase().includes(q.toLowerCase()) && (!f || m.k === f));
+  const t = (c.tugasAktif?.id == id ? c.tugasAktif : c.tugas.find((x) => x.id == id)) || c.tugas[0];
+  const rows = c.murid.filter((m) => (m.n || "").toLowerCase().includes(q.toLowerCase()) && (!f || m.k === f));
+  if (!t) {
+    return (
+      <Shell c={c} active="/p/kelas"><div className="wrap">
+        <A c={c} to="/p/kelas" className="sm">← Kelas Saya</A>
+        <div className="empty" style={{ marginTop: 24 }}>Memuat tugas…</div>
+      </div></Shell>
+    );
+  }
   return (
     <Shell c={c} active="/p/kelas"><div className="wrap">
-      <A c={c} to="/p/kelas/1" className="sm">← Dasar Desain Antarmuka</A>
-      <div className="hd" style={{ marginTop: 10 }}><div><h1>{t.t}</h1><p className="mut sm">Tenggat {t.due} · Nilai maksimal {t.max}</p></div></div>
+      <A c={c} to={"/p/kelas/" + (t.kelasId || "")} className="sm">← {t.kelasNama || "Kelas"}</A>
+      <div className="hd" style={{ marginTop: 10 }}><div><h1>{t.t}</h1><p className="mut sm">Tenggat {t.due} · Nilai maksimal {t.max} · {t.jumlahPengumpulan} pengumpulan</p></div></div>
       <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
         <input className="in" style={{ maxWidth: 280 }} placeholder="Cari nama murid" aria-label="Cari murid" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="in" style={{ maxWidth: 200 }} aria-label="Filter" value={f} onChange={(e) => setF(e.target.value)}><option value="">Semua status</option><option value="Sudah">Sudah mengumpulkan</option><option value="Belum">Belum mengumpulkan</option></select>
       </div>
       <div className="card h tw"><table><thead><tr><th>Murid</th><th>Status</th><th>Waktu kumpul</th><th>Berkas</th><th>Nilai (0–{t.max})</th></tr></thead>
-        <tbody>{rows.map((m) => <GradeRow key={m.ni} m={m} c={c} max={t.max} />)}</tbody></table>
-        {!rows.length && <div className="empty">{t.id !== 1 ? "Belum ada pengumpulan untuk tugas ini." : "Tidak ada murid yang cocok."}</div>}</div>
+        <tbody>{rows.map((m) => <GradeRow key={m.id} m={m} c={c} max={t.max} />)}</tbody></table>
+        {!rows.length && <div className="empty">Tidak ada murid yang cocok.</div>}</div>
     </div></Shell>
   );
 }
 
 function Profil({ c }) {
   const m = c.role === "murid";
+  const [nama, setNama] = useState(c.user?.nama_lengkap || "");
+  const [ni, setNi] = useState(c.user?.nomor_induk || "");
+  const [bid, setBid] = useState(c.user?.bidang_keahlian || "");
+  const [er, setEr] = useState("");
+  const [p1, setP1] = useState(""), [p2, setP2] = useState(""), [p3, setP3] = useState("");
+  const [ep, setEp] = useState("");
+  const [busy, setBusy] = useState(false), [bp, setBp] = useState(false);
+
+  const simpan = async () => {
+    if (!nama.trim()) return setEr("Nama lengkap wajib diisi.");
+    setEr("");
+    setBusy(true);
+    try {
+      await c.simpanProfil({ nama_lengkap: nama.trim(), ...(m ? { nomor_induk: ni.trim() } : { bidang_keahlian: bid.trim() }) });
+    } catch (e) {
+      setEr(pesanError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ganti = async () => {
+    setEp("");
+    if (!p1 || !p2 || !p3) return setEp("Password lama, password baru, dan konfirmasi wajib diisi.");
+    if (!(p2.length >= 8 && /\d/.test(p2) && /[a-z]/i.test(p2))) return setEp("Password baru minimal 8 karakter dan memuat huruf serta angka.");
+    if (p2 !== p3) return setEp("Konfirmasi password baru belum sama.");
+    setBp(true);
+    try {
+      await c.gantiPassword(p1, p2, p3);
+      setP1(""); setP2(""); setP3("");
+    } catch (e) {
+      setEp(pesanError(e));
+    } finally {
+      setBp(false);
+    }
+  };
+
   return (
     <Shell c={c} active="/profil"><div className="wrap" style={{ maxWidth: 560 }}>
       <div className="hd"><h1>Profil</h1></div>
       <div className="card">
-        <label style={{ marginTop: 0 }} htmlFor="pn">Nama lengkap</label><input id="pn" className="in" defaultValue={m ? "Dina Anggraini" : "Raka Pratama"} />
-        <label htmlFor="pe">Email</label><input id="pe" className="in" value={m ? "dina@email.com" : "raka@email.com"} disabled readOnly />
-        <label htmlFor="pi">{m ? "Nomor induk" : "Bidang keahlian"}</label><input id="pi" className="in" defaultValue={m ? "2201001" : "Desain produk"} />
-        <button className="btn p" style={{ marginTop: 18 }} onClick={() => c.toast("Profil disimpan")}>Simpan profil</button>
+        <label style={{ marginTop: 0 }} htmlFor="pn">Nama lengkap</label><input id="pn" className="in" value={nama} onChange={(e) => setNama(e.target.value)} />
+        <label htmlFor="pe">Email</label><input id="pe" className="in" value={c.user?.email || ""} disabled readOnly />
+        <label htmlFor="pi">{m ? "Nomor induk" : "Bidang keahlian"}</label><input id="pi" className="in" value={m ? ni : bid} onChange={(e) => (m ? setNi(e.target.value) : setBid(e.target.value))} />
+        <div className="err">{er}</div>
+        <button className="btn p" style={{ marginTop: 18 }} onClick={simpan} disabled={busy}>{busy ? "Menyimpan…" : "Simpan profil"}</button>
       </div>
       <div className="card" style={{ marginTop: 16 }}><h2>Ubah password</h2>
-        <label htmlFor="p1">Password lama</label><input id="p1" type="password" className="in" />
-        <label htmlFor="p2">Password baru</label><input id="p2" type="password" className="in" />
+        <label htmlFor="p1">Password lama</label><input id="p1" type="password" className="in" value={p1} onChange={(e) => setP1(e.target.value)} />
+        <label htmlFor="p2">Password baru</label><input id="p2" type="password" className="in" value={p2} onChange={(e) => setP2(e.target.value)} />
+        <label htmlFor="p3">Konfirmasi password baru</label><input id="p3" type="password" className="in" value={p3} onChange={(e) => setP3(e.target.value)} />
         <p className="sm mut" style={{ marginTop: 6 }}>Minimal 8 karakter, kombinasi huruf dan angka.</p>
-        <button className="btn wn-s" style={{ marginTop: 14 }} onClick={() => c.toast("Password diperbarui")}>Perbarui password</button>
+        <div className="err">{ep}</div>
+        <button className="btn wn-s" style={{ marginTop: 14 }} onClick={ganti} disabled={bp}>{bp ? "Menyimpan…" : "Perbarui password"}</button>
       </div>
       <button className="btn dg-s" style={{ marginTop: 16 }} onClick={c.logout}>Keluar dari akun</button>
     </div></Shell>
@@ -588,48 +803,78 @@ const fmtDue = (dt) => { const [d, t] = dt.split("T"), [y, m, dd] = d.split("-")
 function Modal({ c }) {
   const { modal, sel } = c, ed = !!sel && modal !== "hapus";
   const [f, setF] = useState(() => ({
-    a: (modal === "kelas" ? sel?.kode : sel?.t) || "", b: sel?.nama || "", d: sel?.desk ?? sel?.ins ?? "",
-    j: sel?.j || "TEKS", v: sel?.v || "", dt: sel?.dt || "", mx: sel?.max ?? 100,
+    a: (modal === "kelas" ? sel?.nama : sel?.t) || "",
+    b: sel?.nama || "",
+    d: sel?.desk ?? sel?.ins ?? "",
+    j: sel?.j || "TEKS",
+    v: modal === "materi" && sel?.j === "TEKS" ? (sel?.isiTeks || sel?.v || "") : modal === "materi" && sel?.j === "TAUTAN" ? (sel?.tautanFile || sel?.v || "") : "",
+    dt: toDateTimeLocal(sel?.dueRaw),
+    mx: sel?.max ?? 100,
   }));
+  const [file, setFile] = useState(null);
   const [er, setEr] = useState("");
+  const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const close = () => c.setModal(null);
-  const upd = (list, setter, it) => setter(ed ? list.map((x) => (x.id === sel.id ? { ...x, ...it } : x)) : [...list, { id: Date.now(), ...it }]);
-  const save = () => {
-    if (modal === "kelas") {
-      const kode = f.a.trim().toUpperCase();
-      if (!kode || !f.b.trim()) return setEr("Kode dan nama kelas wajib diisi.");
-      if (c.kelas.some((k) => k.kode === kode && k.id !== sel?.id)) return setEr("Kode kelas sudah digunakan. Pilih kode lain.");
-      upd(c.kelas, c.setKelas, ed ? { kode, nama: f.b.trim(), desk: f.d } : { kode, nama: f.b.trim(), desk: f.d, peng: "Raka Pratama", mine: 1, st: "belum" });
-      c.toast(ed ? "Kelas diperbarui" : "Kelas berhasil dibuat");
-    } else if (modal === "materi") {
-      if (!f.a.trim()) return setEr("Judul materi wajib diisi.");
-      if (!ed && !f.v.trim()) return setEr("Isi materi wajib diisi.");
-      upd(c.materi, c.setMateri, ed ? { t: f.a.trim(), j: f.j, v: f.v } : { t: f.a.trim(), j: f.j, v: f.v, d: 0 });
-      c.toast(ed ? "Materi diperbarui" : "Materi disimpan");
-    } else {
-      const mx = +f.mx;
-      if (!f.a.trim()) return setEr("Judul tugas wajib diisi.");
-      if (!f.dt && !(ed && sel.due)) return setEr("Tenggat wajib diisi.");
-      if (!(mx > 0)) return setEr("Nilai maksimal harus lebih dari 0.");
-      const it = { t: f.a.trim(), ins: f.d, max: mx, due: f.dt ? fmtDue(f.dt) : sel.due, dt: f.dt };
-      upd(c.tugas, c.setTugas, ed ? it : { ...it, sub: 0, nilai: null });
-      c.toast(ed ? "Tugas diperbarui" : "Tugas dibuat");
+  const save = async () => {
+    if (busy) return;
+    setEr("");
+    setBusy(true);
+    try {
+      if (modal === "kelas") {
+        if (!f.b.trim()) throw new Error("Nama kelas wajib diisi.");
+        const payload = { nama_kelas: f.b.trim(), deskripsi: f.d.trim() || null };
+        const created = ed ? await c.simpanKelas(true, sel.id, payload) : await c.simpanKelas(false, null, payload);
+        c.toast(ed ? "Kelas diperbarui" : `Kelas dibuat. Kode kelas: ${created?.kode || "-"}`);
+      } else if (modal === "materi") {
+        if (!f.a.trim()) throw new Error("Judul materi wajib diisi.");
+        const payload = { judul_materi: f.a.trim(), jenis_konten: f.j };
+        if (f.j === "PDF") {
+          if (file) payload.file = file;
+          else if (!ed) throw new Error("File PDF wajib dipilih.");
+        } else if (f.j === "TAUTAN") {
+          if (!/^https?:\/\/\S+/.test(f.v.trim())) throw new Error("Alamat tautan harus diawali http:// atau https://");
+          payload.tautan_file = f.v.trim();
+        } else {
+          if (!f.v.trim()) throw new Error("Isi materi wajib diisi.");
+          payload.isi_teks = f.v.trim();
+        }
+        if (ed) payload.nomor_urutan = sel.urutan || 1;
+        await c.simpanMateri(ed, sel, payload);
+      } else {
+        const mx = +f.mx;
+        if (!f.a.trim()) throw new Error("Judul tugas wajib diisi.");
+        const due = fromDateTimeLocal(f.dt) || sel?.dueRaw || null;
+        if (!due) throw new Error("Tenggat wajib diisi.");
+        if (!(mx > 0)) throw new Error("Nilai maksimal harus lebih dari 0.");
+        await c.simpanTugas(ed, sel, { judul_tugas: f.a.trim(), instruksi: f.d.trim() || null, tenggat_waktu: due, nilai_maksimal: mx });
+      }
+      c.toast(ed ? (modal === "kelas" ? "Kelas diperbarui" : modal === "materi" ? "Materi diperbarui" : "Tugas diperbarui") : (modal === "materi" ? "Materi disimpan" : "Tugas dibuat"));
+      close();
+    } catch (e) {
+      setEr(pesanError(e));
+    } finally {
+      setBusy(false);
     }
-    close();
   };
-  const del = () => {
+  const del = async () => {
     const { kind, item } = sel;
-    if (kind === "materi") { c.setMateri(c.materi.filter((x) => x.id !== item.id)); c.setCur(0); } else c.setTugas(c.tugas.filter((x) => x.id !== item.id));
-    c.toast(kind === "materi" ? "Materi dihapus" : "Tugas dihapus"); close();
+    try {
+      await c.hapus(kind, item);
+      c.toast(kind === "materi" ? "Materi dihapus" : kind === "tugas" ? "Tugas dihapus" : "Kelas dihapus");
+      close();
+    } catch (e) {
+      setEr(pesanError(e));
+    }
   };
   const esc = (e) => e.key === "Escape" && close();
   if (modal === "hapus") return (
     <div className="ov" onKeyDown={esc}><div className="card" role="alertdialog" aria-modal="true">
       <h2>Hapus {sel.kind}?</h2>
-      <p className="mut" style={{ marginTop: 8 }}>“{sel.item.t}” akan dihapus dan tidak bisa dikembalikan.</p>
+      <p className="mut" style={{ marginTop: 8 }}>“{sel.item.t || sel.item.nama}” akan dihapus dan tidak bisa dikembalikan.</p>
+      <div className="err">{er}</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 18 }}>
-        <button className="btn" autoFocus onClick={close}>Batal</button><button className="btn dg" onClick={del}>Ya, hapus</button>
+        <button className="btn" autoFocus onClick={close}>Batal</button><button className="btn dg" onClick={del} disabled={busy}>{busy ? "Menghapus…" : "Ya, hapus"}</button>
       </div>
     </div></div>
   );
@@ -638,14 +883,22 @@ function Modal({ c }) {
     <div className="ov" onKeyDown={esc}><div className="card" role="dialog" aria-modal="true">
       <h2>{T[ed ? 1 : 0]}</h2>
       {modal === "kelas" && <>
-        <label htmlFor="ka">Kode kelas</label><input id="ka" autoFocus className="in" placeholder="Contoh: DSG-102" value={f.a} onChange={set("a")} />
-        <label htmlFor="kb">Nama kelas</label><input id="kb" className="in" value={f.b} onChange={set("b")} />
-        <label htmlFor="kd">Deskripsi (opsional)</label><textarea id="kd" className="in" rows={3} value={f.d} onChange={set("d")} /></>}
+        {ed && sel.kode && <p className="sm mut" style={{ marginTop: 6 }}>Kode kelas: <b>{sel.kode}</b></p>}
+        <label htmlFor="kb">Nama kelas</label><input id="kb" autoFocus className="in" value={f.b} onChange={set("b")} />
+        <label htmlFor="kd">Deskripsi (opsional)</label><textarea id="kd" className="in" rows={3} value={f.d} onChange={set("d")} />
+        {!ed && <p className="sm mut" style={{ marginTop: 6 }}>Kode kelas dibuat otomatis oleh server setelah kelas disimpan.</p>}</>}
       {modal === "materi" && <>
         <label htmlFor="mj">Jenis materi</label><select id="mj" className="in" value={f.j} onChange={set("j")}><option value="TEKS">Teks</option><option value="PDF">PDF</option><option value="TAUTAN">Tautan</option></select>
         <label htmlFor="ma">Judul materi</label><input id="ma" autoFocus className="in" value={f.a} onChange={set("a")} />
-        <label htmlFor="mv">{f.j === "TEKS" ? "Isi teks" : f.j === "PDF" ? "Tautan berkas PDF" : "Alamat tautan"}</label>
-        {f.j === "TEKS" ? <textarea id="mv" className="in" rows={5} value={f.v} onChange={set("v")} /> : <input id="mv" className="in" placeholder="https://" value={f.v} onChange={set("v")} />}</>}
+        {f.j === "PDF" ? <>
+          <label htmlFor="mf">Berkas PDF</label>
+          <input id="mf" className="in" type="file" accept="application/pdf" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          {ed && sel.fileUrl && <p className="sm mut" style={{ marginTop: 6 }}>File saat ini: <a href={sel.fileUrl} target="_blank" rel="noopener noreferrer">buka PDF</a></p>}
+          <p className="sm mut" style={{ marginTop: 6 }}>Unggah file PDF (maksimal 10 MB).</p>
+        </> : <>
+          <label htmlFor="mv">{f.j === "TEKS" ? "Isi teks" : "Alamat tautan"}</label>
+          {f.j === "TEKS" ? <textarea id="mv" className="in" rows={5} value={f.v} onChange={set("v")} /> : <input id="mv" className="in" placeholder="https://" value={f.v} onChange={set("v")} />}
+        </>}</>}
       {modal === "tugas" && <>
         <label htmlFor="ta">Judul tugas</label><input id="ta" autoFocus className="in" value={f.a} onChange={set("a")} />
         <label htmlFor="td">Instruksi</label><textarea id="td" className="in" rows={4} value={f.d} onChange={set("d")} />
@@ -653,7 +906,7 @@ function Modal({ c }) {
         <label htmlFor="tm">Nilai maksimal</label><input id="tm" className="in" type="number" min="1" value={f.mx} onChange={set("mx")} /></>}
       <div className="err" role="alert">{er}</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 18 }}>
-        <button className="btn" onClick={close}>Batal</button><button className="btn p" onClick={save}>{ed ? "Simpan perubahan" : T[2]}</button>
+        <button className="btn" onClick={close}>Batal</button><button className="btn p" onClick={save} disabled={busy}>{busy ? "Menyimpan…" : ed ? "Simpan perubahan" : T[2]}</button>
       </div>
     </div></div>
   );
@@ -661,37 +914,558 @@ function Modal({ c }) {
 
 /* ---------- App ---------- */
 export default function App() {
-  const [route, setRoute] = useState("/masuk");
-  const [role, setRole] = useState(null);
-  const [kelas, setKelas] = useState(KELAS0), [materi, setMateri] = useState(MATERI0), [tugas, setTugas] = useState(TUGAS0), [murid, setMurid] = useState(MURID0);
-  const [cur, setCur] = useState(0), [tab, setTab] = useState("materi"), [modal, setModal] = useState(null), [sel, setSel] = useState(null), [msg, setMsg] = useState("");
-  const [col, setCol] = useState(() => typeof window !== "undefined" && window.innerWidth < 821);
-  const toast = (m) => { setMsg(m); setTimeout(() => setMsg(""), 2400); };
-  const go = (r) => { setTab("materi"); setRoute(r); };
-  const c = {
-    route, role, kelas, materi, tugas, murid, cur, tab, col, modal, sel, toast, go,
-    setKelas, setMateri, setTugas, setMurid, setCur, setTab, setCol, setModal,
-    myKelas: kelas.filter((k) => k.mine),
-    open: (t, i = null) => { setSel(i); setModal(t); },
-    openUrl: (u) => (u ? window.open(u.startsWith("http") ? u : "https://" + u, "_blank", "noopener") : toast("Contoh data: belum ada tautan")),
-    prog: materi.length ? Math.round((materi.filter((m) => m.d).length / materi.length) * 100) : 0,
-    enter: (r) => { setRole(r); go(r === "murid" ? "/m" : "/p"); },
-    logout: () => { setRole(null); go("/masuk"); },
+  const [route, setRoute] = useState(() =>
+    typeof window !== "undefined"
+      ? window.location.hash.replace(/^#/, "") || "/masuk"
+      : "/masuk"
+  );
+  const [user, setUser] = useState(() => (getToken() ? getStoredUser() : null));
+  const [role, setRole] = useState(() =>
+    getToken() ? getStoredUser()?.role || null : null
+  );
+  const [booting, setBooting] = useState(() => Boolean(getToken()));
+
+  const [kelas, setKelas] = useState([]);
+  const [katalog, setKatalog] = useState([]);
+  const [kelasAktif, setKelasAktif] = useState(null);
+  const [materi, setMateri] = useState([]);
+  const [tugas, setTugas] = useState([]);
+  const [tugasAktif, setTugasAktif] = useState(null);
+  const [murid, setMurid] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
+  const [tenggat, setTenggat] = useState([]);
+  const [nilaiTerbaru, setNilaiTerbaru] = useState([]);
+  const [lanjutMateri, setLanjutMateri] = useState(null);
+  const [prog, setProg] = useState(0);
+  const [activeKelasId, setActiveKelasId] = useState(null);
+
+  const [cur, setCur] = useState(0);
+  const [tab, setTab] = useState("materi");
+  const [modal, setModal] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [col, setCol] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 821
+  );
+
+  const toast = (m) => {
+    setMsg(m);
+    window.setTimeout(() => setMsg(""), 2600);
   };
+
+  const go = (r) => {
+    setTab("materi");
+    if (typeof window !== "undefined" && window.location.hash !== "#" + r) {
+      window.location.hash = r;
+    }
+    setRoute(r);
+  };
+
+  const reportError = (e) => {
+    if (e?.status === 401) return;
+    toast(pesanError(e));
+  };
+
+  /* ---------- Loaders ---------- */
+
+  const loadMyKelas = async () => {
+    const { data } = await pendaftaranApi.kelasSaya({ per_page: 100 });
+    setKelas((data || []).map(toPendaftaran));
+  };
+
+  const loadPengajarKelas = async () => {
+    const { data } = await kelasApi.list({ per_page: 100 });
+    setKelas((data || []).map(toKelas));
+  };
+
+  const loadMuridHome = async () => {
+    const [dash, k] = await Promise.all([
+      dashboardApi.murid(),
+      pendaftaranApi.kelasSaya({ per_page: 100 }),
+    ]);
+    const d = dash.data || {};
+    setDashboard(d);
+    setKelas((k.data || []).map(toPendaftaran));
+    setTenggat((d.tenggat_terdekat || []).map(toTenggat));
+    setNilaiTerbaru((d.nilai_terbaru || []).map(toNilaiTerbaru));
+    setLanjutMateri(toLanjutMateri(d.lanjut_materi));
+    setProg(d.progres_materi?.persentase ?? 0);
+    setTugas((d.tenggat_terdekat || []).map(toTenggat));
+  };
+
+  const loadKatalog = async () => {
+    const { data } = await kelasApi.katalog({ per_page: 100 });
+    setKatalog((data || []).map(toKelas));
+  };
+
+  const loadKelasMurid = async (id) => {
+    const [d, m, t] = await Promise.all([
+      kelasApi.detail(id),
+      materiApi.list(id),
+      tugasApi.list(id),
+    ]);
+    setActiveKelasId(Number(id));
+    setKelasAktif(toKelas(d.data));
+    setMateri((m.data || []).map(toMateri));
+    setProg(m.meta?.progres?.persentase ?? 0);
+    setTugas((t.data || []).map(toTugas));
+    setCur(0);
+  };
+
+  const loadTugasMurid = async (id) => {
+    const { data } = await tugasApi.detail(id);
+    const t = toTugas(data);
+    setTugasAktif(t);
+    setActiveKelasId(t.kelasId);
+    setTugas([t]);
+  };
+
+  const loadPengajarHome = async () => {
+    const [dash, k] = await Promise.all([
+      dashboardApi.pengajar(),
+      kelasApi.list({ per_page: 100 }),
+    ]);
+    const d = dash.data || {};
+    setDashboard({
+      ringkasan: d.ringkasan || {},
+      perluDinilai: (d.perlu_dinilai || []).map(toPengumpulan),
+    });
+    setKelas((k.data || []).map(toKelas));
+    setTenggat([]);
+  };
+
+  const loadKelasPengajar = async (id) => {
+    const [d, m, t, mb] = await Promise.all([
+      kelasApi.detail(id),
+      materiApi.list(id),
+      tugasApi.list(id),
+      kelasApi.members(id, { per_page: 100 }),
+    ]);
+    setActiveKelasId(Number(id));
+    setKelasAktif(toKelas(d.data));
+    setMateri((m.data || []).map(toMateri));
+    setTugas((t.data || []).map(toTugas));
+    setMurid((mb.data || []).map(toMember));
+    setCur(0);
+  };
+
+  const loadPTugas = async (id) => {
+    const { data } = await tugasApi.detail(id);
+    const t = toTugas(data);
+    setTugasAktif(t);
+    setActiveKelasId(t.kelasId);
+    setTugas([t]);
+
+    if (t.kelasId) {
+      const [subs, members] = await Promise.all([
+        tugasApi.pengumpulan(id, { per_page: 100 }),
+        kelasApi.members(t.kelasId, { per_page: 100 }),
+      ]);
+      setMurid(
+        mergeMembersWithSubmissions(
+          (members.data || []).map(toMember),
+          (subs.data || []).map(toPengumpulan)
+        )
+      );
+    }
+  };
+
+  const reloadActiveKelas = async () => {
+    if (!activeKelasId) return;
+    if (role === "murid") await loadKelasMurid(activeKelasId);
+    else await loadKelasPengajar(activeKelasId);
+  };
+
+  /* ---------- Boot & routing ---------- */
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      setBooting(false);
+      return;
+    }
+
+    let alive = true;
+    authApi
+      .me()
+      .then(({ data }) => {
+        if (!alive) return;
+        const u = toUser(data);
+        setSession(token, u);
+        setUser(u);
+        setRole(u.role);
+
+        const hash = window.location.hash.replace(/^#/, "");
+        if (!hash || ["/masuk", "/daftar", "/reset"].includes(hash)) {
+          const target = u.role === "murid" ? "/m" : "/p";
+          window.location.hash = target;
+          setRoute(target);
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        clearSession();
+        setUser(null);
+        setRole(null);
+      })
+      .finally(() => {
+        if (alive) setBooting(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onHash = () =>
+      setRoute(window.location.hash.replace(/^#/, "") || "/masuk");
+    const onUnauthorized = () => {
+      setUser(null);
+      setRole(null);
+      go("/masuk");
+    };
+
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("lms:unauthorized", onUnauthorized);
+
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("lms:unauthorized", onUnauthorized);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const p = route.split("/").filter(Boolean);
+
+    (async () => {
+      try {
+        if (p[0] === "m") {
+          if (p[1] === "katalog") await loadKatalog();
+          else if (p[1] === "kelas" && p[2]) await loadKelasMurid(p[2]);
+          else if (p[1] === "kelas") await loadMyKelas();
+          else if (p[1] === "belajar") {
+            if (activeKelasId) await loadKelasMurid(activeKelasId);
+          } else if (p[1] === "tugas" && p[2]) await loadTugasMurid(p[2]);
+          else await loadMuridHome();
+        } else if (p[0] === "p") {
+          if (p[1] === "kelas" && p[2]) await loadKelasPengajar(p[2]);
+          else if (p[1] === "kelas") await loadPengajarKelas();
+          else if (p[1] === "tugas" && p[2]) await loadPTugas(p[2]);
+          else await loadPengajarHome();
+        }
+      } catch (e) {
+        reportError(e);
+        if (e?.status === 403) go(p[0] === "m" ? "/m/kelas" : "/p/kelas");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, user]);
+
+  /* ---------- Auth actions ---------- */
+
+  const masuk = async (email, password) => {
+    const { data } = await authApi.login(email, password);
+    const u = toUser(data.user);
+    setSession(data.access_token, u);
+    setUser(u);
+    setRole(u.role);
+    toast("Selamat datang, " + u.nama_lengkap);
+    go(u.role === "murid" ? "/m" : "/p");
+  };
+
+  const daftar = async (payload) => {
+    const { data } = await authApi.register(payload);
+    const u = toUser(data.user);
+    setSession(data.access_token, u);
+    setUser(u);
+    setRole(u.role);
+    go(u.role === "murid" ? "/m" : "/p");
+  };
+
+  const lupaPassword = async (email) => {
+    const res = await authApi.forgotPassword(email);
+    return res.message;
+  };
+
+  const keluar = async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      /* token mungkin sudah tidak valid */
+    } finally {
+      clearSession();
+      setUser(null);
+      setRole(null);
+      setKelas([]);
+      setKatalog([]);
+      setMateri([]);
+      setTugas([]);
+      setMurid([]);
+      setDashboard(null);
+      setKelasAktif(null);
+      setTugasAktif(null);
+      setActiveKelasId(null);
+      go("/masuk");
+    }
+  };
+
+  /* ---------- Aksi kelas / materi / tugas ---------- */
+
+  const bukaKelas = (id) => {
+    setActiveKelasId(Number(id));
+    go((role === "murid" ? "/m/kelas/" : "/p/kelas/") + id);
+  };
+
+  const gabungKelas = async (k) => {
+    const res = await pendaftaranApi.gabung(k.kode);
+    toast(res.message || "Berhasil bergabung ke " + k.nama);
+    await loadMyKelas();
+    await loadKatalog();
+    go("/m/kelas/" + k.id);
+  };
+
+  const tandaiMateri = async (id, selesai) => {
+    const res = await materiApi.setSelesai(id, selesai);
+    const { data, meta } = await materiApi.list(activeKelasId);
+    setMateri((data || []).map(toMateri));
+    const persen = meta?.progres?.persentase ?? 0;
+    setProg(persen);
+    setKelas((prev) =>
+      prev.map((k) =>
+        k.id === Number(activeKelasId)
+          ? {
+              ...k,
+              progres: persen,
+              statusBelajar: res.data?.status_belajar || k.statusBelajar,
+            }
+          : k
+      )
+    );
+  };
+
+  const kumpulkanTugas = async (id, tautan) => {
+    await tugasApi.submit(id, { tautan_file: tautan });
+    const { data } = await tugasApi.detail(id);
+    const t = toTugas(data);
+    setTugasAktif(t);
+    setTugas((prev) => prev.map((x) => (x.id === t.id ? t : x)));
+  };
+
+  const simpanNilai = async (idPengumpulan, nilai) => {
+    await tugasApi.nilai(idPengumpulan, nilai);
+    if (tugasAktif?.id) await loadPTugas(tugasAktif.id);
+  };
+
+  const simpanKelas = async (ed, id, payload) => {
+    const { data } = ed
+      ? await kelasApi.update(id, payload)
+      : await kelasApi.create(payload);
+    const k = toKelas(data);
+    if (ed && activeKelasId === Number(id)) setKelasAktif(k);
+    if (role === "murid") await loadMyKelas();
+    else await loadPengajarKelas();
+    return k;
+  };
+
+  const simpanMateri = async (ed, item, payload) => {
+    if (!activeKelasId) throw new Error("Kelas aktif tidak ditemukan.");
+    if (ed) await materiApi.update(item.id, payload);
+    else await materiApi.create(activeKelasId, payload);
+    await reloadActiveKelas();
+  };
+
+  const simpanTugas = async (ed, item, payload) => {
+    if (!activeKelasId) throw new Error("Kelas aktif tidak ditemukan.");
+    if (ed) await tugasApi.update(item.id, payload);
+    else await tugasApi.create(activeKelasId, payload);
+    await reloadActiveKelas();
+  };
+
+  const hapusItem = async (kind, item) => {
+    if (kind === "materi") {
+      await materiApi.destroy(item.id);
+      await reloadActiveKelas();
+    } else if (kind === "tugas") {
+      await tugasApi.destroy(item.id);
+      if (route.startsWith("/p/tugas/")) {
+        go(activeKelasId ? "/p/kelas/" + activeKelasId : "/p/kelas");
+      } else {
+        await reloadActiveKelas();
+      }
+    } else if (kind === "kelas") {
+      await kelasApi.destroy(item.id);
+      if (role === "murid") await loadMyKelas();
+      else await loadPengajarKelas();
+      go(role === "murid" ? "/m/kelas" : "/p/kelas");
+    }
+  };
+
+  const pindahMateri = async (i, d) => {
+    const j = i + d;
+    if (j < 0 || j >= materi.length) return;
+
+    const next = [...materi];
+    [next[i], next[j]] = [next[j], next[i]];
+    setMateri(next);
+
+    try {
+      await Promise.all(
+        next.map((m, index) =>
+          materiApi.update(m.id, { nomor_urutan: index + 1 })
+        )
+      );
+      const { data } = await materiApi.list(activeKelasId);
+      setMateri((data || []).map(toMateri));
+    } catch (e) {
+      reportError(e);
+      await reloadActiveKelas();
+    }
+  };
+
+  const simpanProfil = async (payload) => {
+    const { data } = await authApi.updateProfile(payload);
+    const u = toUser(data);
+    setSession(getToken(), u);
+    setUser(u);
+    toast("Profil disimpan");
+  };
+
+  const gantiPassword = async (lama, baru, konfirmasi) => {
+    await authApi.updateProfile({
+      current_password: lama,
+      password: baru,
+      password_confirmation: konfirmasi,
+    });
+    toast("Password diperbarui");
+  };
+
+  /* ---------- Context untuk komponen ---------- */
+
+  const c = {
+    route,
+    role,
+    user,
+    kelas,
+    katalog,
+    kelasAktif,
+    materi,
+    tugas,
+    tugasAktif,
+    murid,
+    dashboard,
+    tenggat,
+    nilaiTerbaru,
+    lanjutMateri,
+    cur,
+    tab,
+    col,
+    modal,
+    sel,
+    prog,
+    myKelas: kelas,
+    toast,
+    go,
+    setCur,
+    setTab,
+    setCol,
+    setModal,
+    open: (t, i = null) => {
+      setSel(i);
+      setModal(t);
+    },
+    openUrl: (u) =>
+      u
+        ? window.open(
+            u.startsWith("http") ? u : "https://" + u,
+            "_blank",
+            "noopener"
+          )
+        : toast("Belum ada tautan untuk dibuka."),
+    login: masuk,
+    register: daftar,
+    forgotPassword: lupaPassword,
+    logout: keluar,
+    bukaKelas,
+    gabungKelas,
+    tandaiMateri,
+    kumpulkanTugas,
+    simpanNilai,
+    simpanKelas,
+    simpanMateri,
+    simpanTugas,
+    hapus: hapusItem,
+    pindahMateri,
+    simpanProfil,
+    gantiPassword,
+  };
+
+  if (booting) {
+    return (
+      <div
+        className="lms"
+        style={{ height: "100vh", display: "grid", placeItems: "center" }}
+      >
+        <style>{CSS}</style>
+        <p className="mut">Memuat sesi…</p>
+      </div>
+    );
+  }
+
   const p = route.split("/").filter(Boolean);
   let v;
-  if (!role || ["masuk", "daftar", "reset"].includes(p[0])) v = <Auth key={p[0]} c={c} mode={["daftar", "reset"].includes(p[0]) ? p[0] : "masuk"} />;
-  else if (route === "/profil") v = <Profil c={c} />;
-  else if (p[0] === "m") v = !p[1] ? <MuridHome c={c} /> : p[1] === "katalog" ? <Katalog c={c} /> : p[1] === "belajar" ? <Reader c={c} /> : p[1] === "tugas" ? <TugasMurid key={p[2]} c={c} id={p[2]} /> : p[2] ? <MuridKelas c={c} id={p[2]} /> : <MuridKelasList c={c} />;
-  else if (p[0] === "p") v = !p[1] ? <PHome c={c} /> : p[1] === "tugas" ? <PTugas key={p[2]} c={c} id={p[2]} /> : p[2] ? <PKelas c={c} id={p[2]} /> : <PKelasList c={c} />;
+
+  if (!user || ["masuk", "daftar", "reset"].includes(p[0])) {
+    v = (
+      <Auth
+        key={p[0]}
+        c={c}
+        mode={["daftar", "reset"].includes(p[0]) ? p[0] : "masuk"}
+      />
+    );
+  } else if (route === "/profil") v = <Profil c={c} />;
+  else if (p[0] === "m")
+    v = !p[1] ? (
+      <MuridHome c={c} />
+    ) : p[1] === "katalog" ? (
+      <Katalog c={c} />
+    ) : p[1] === "belajar" ? (
+      <Reader c={c} />
+    ) : p[1] === "tugas" ? (
+      <TugasMurid key={p[2]} c={c} id={p[2]} />
+    ) : p[2] ? (
+      <MuridKelas c={c} id={p[2]} />
+    ) : (
+      <MuridKelasList c={c} />
+    );
+  else if (p[0] === "p")
+    v = !p[1] ? (
+      <PHome c={c} />
+    ) : p[1] === "tugas" ? (
+      <PTugas key={p[2]} c={c} id={p[2]} />
+    ) : p[2] ? (
+      <PKelas c={c} id={p[2]} />
+    ) : (
+      <PKelasList c={c} />
+    );
   else v = <Auth c={c} mode="masuk" />;
+
   return (
     <div className="lms" style={{ height: "100vh" }}>
       <style>{CSS}</style>
       {role && <Doodles />}
       {v}
-      {modal && <Modal key={modal + (sel?.id || sel?.item?.id || "")} c={c} />}
-      {msg && <div className="toast" role="status">{msg}</div>}
+      {modal && (
+        <Modal key={modal + (sel?.id || sel?.item?.id || "")} c={c} />
+      )}
+      {msg && (
+        <div className="toast" role="status">
+          {msg}
+        </div>
+      )}
     </div>
   );
 }
