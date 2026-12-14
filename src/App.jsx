@@ -11,7 +11,7 @@ const User = (p) => <Ico {...p}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 
 const LogOut = (p) => <Ico {...p}><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" /></Ico>;
 const Menu = (p) => <Ico {...p}><path d="M4 6h16M4 12h16M4 18h16" /></Ico>;
 
-const CSS = `@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+const CSS = `@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Caveat:wght@600;700&display=swap');
 :root{color-scheme:light;--bg:#FFFFFF;--bg2:#F8FAFC;--card:#FFFFFF;--ink:#0F172A;--mut:#475569;--line:#E2E8F0;--pri:#2563EB;--priS:#EFF6FF;--ok:#15803D;--okS:#F0FDF4;--warn:#B45309;--warnS:#FFFBEB;--err:#B91C1C;--errS:#FEF2F2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
 *,*:before,*:after{box-sizing:inherit}html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
 body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif}
@@ -88,7 +88,36 @@ th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:#F8FA
 .side .brand{color:#fff;padding:2px 6px 16px}.side .logo{box-shadow:0 0 0 2px rgba(255,255,255,.35)}.side .nav{color:rgba(255,255,255,.8)}.side .nav:hover{background:rgba(255,255,255,.08)}.side .nav.on{background:rgba(255,255,255,.14);color:#fff}.side .nav.on:before{content:'';position:absolute;left:-14px;top:8px;bottom:8px;width:4px;border-radius:0 4px 4px 0;background:var(--gold)}
 .side .lb{color:rgba(255,255,255,.55);padding:0 6px;margin:16px 0 6px}.due{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px}.due .lb{color:var(--gold);margin:0 0 4px;padding:0}.due b{display:block;font-size:14px;line-height:1.35}.due .gd{color:var(--gold);font-weight:600;font-size:13px;margin-top:4px}
 .me{padding:12px 6px 0;border-top:1px solid rgba(255,255,255,.15)}.me .av{background:var(--gold);color:#1E1B4B}.me .xs{color:rgba(255,255,255,.65)}.me a{color:#fff;opacity:.8}}
-@media(max-width:820px){.greet{font-size:32px}.hero{flex-direction:column;align-items:flex-start;padding:22px}.hero h2{font-size:22px}}`;
+@media(max-width:820px){.greet{font-size:32px}.hero{flex-direction:column;align-items:flex-start;padding:22px}.hero h2{font-size:22px}}
+/* ===== coretan catatan: animasi + doodle latar ===== */
+.lms{position:relative}.lms #app,.lms .rd{position:relative;z-index:1}
+.doodles{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}.auth .doodles{position:absolute}
+.doodles svg{position:absolute;fill:none;stroke:#2B3A9E;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.17;animation:drift var(--t,9s) ease-in-out infinite;transform:rotate(var(--r))}
+.doodles svg.g{stroke:#D69E00;opacity:.34}.doodles path{vector-effect:non-scaling-stroke;stroke-dasharray:1;stroke-dashoffset:1;animation:draw 2.2s ease forwards}
+.doodles.light svg{stroke:#fff;opacity:.2}.doodles.light svg.g{stroke:#FBCB55;opacity:.45}
+@keyframes drift{0%,100%{transform:translate(0,0) rotate(var(--r))}50%{transform:translate(10px,-16px) rotate(calc(var(--r) + 7deg))}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes pop{from{opacity:0;transform:scale(.94) rotate(-1.2deg)}}
+@keyframes swing{from{opacity:0;transform:rotate(-3deg) translateY(-14px)}}
+@keyframes hl{to{background-size:100% 100%}}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes wig{0%,100%{transform:rotate(0)}30%{transform:rotate(-1.6deg)}70%{transform:rotate(1.6deg)}}
+@keyframes toast{from{opacity:0;transform:translate(-50%,18px) rotate(-2deg)}}
+.wrap>*,.read>*{animation:rise .5s ease both}.wrap>:nth-child(2){animation-delay:.07s}.wrap>:nth-child(3){animation-delay:.14s}.wrap>:nth-child(4){animation-delay:.21s}.wrap>:nth-child(5){animation-delay:.28s}.wrap>:nth-child(n+6){animation-delay:.35s}
+.auth .card{animation:swing .6s cubic-bezier(.2,.9,.3,1.2) both}.ov .card{animation:pop .25s ease both}.toast{animation:toast .35s ease both}
+mark{background-repeat:no-repeat;background-size:0 100%;animation:hl .8s .5s ease forwards}
+.nm{position:relative;display:inline-block}.under{position:absolute;left:0;bottom:-9px;width:100%;height:10px;fill:none;stroke:#2B3A9E;stroke-width:3;stroke-linecap:round;overflow:visible}
+.under path,.arcs path{vector-effect:non-scaling-stroke;stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s 1s ease forwards}
+.hero:after{display:none}.arcs{position:absolute;right:-10px;bottom:-10px;width:230px;height:230px;fill:none;stroke:#FBCB55;stroke-width:9;stroke-linecap:round;opacity:.5;pointer-events:none}.arcs path{vector-effect:none;animation-duration:1.3s;animation-delay:.3s}
+.note{position:absolute;right:30px;top:16px;font:700 24px/1 Caveat,'Comic Sans MS',cursive;color:var(--gold);transform:rotate(-6deg);animation:rise .6s .9s both;z-index:1}
+.card,.pdf{border-radius:14px 17px 15px 18px/17px 14px 18px 15px}.btn{border-radius:10px 12px 10px 13px/12px 10px 13px 10px}
+.btn:not(:disabled):hover{animation:wig .4s ease}.card.cl{transition:transform .2s,border-color .2s}.card.cl:hover{transform:rotate(-.7deg) translateY(-3px)}.logo{transition:transform .3s}.brand:hover .logo{transform:rotate(-8deg) scale(1.08)}
+.bar i{transform-origin:left;animation:grow 1s .2s ease both}.bx{animation:pop .4s .3s ease both}.dot.d{animation:pop .3s ease both}
+.tab{transition:background .2s,color .2s,transform .15s}.tab:hover{transform:rotate(-1deg)}
+@media(max-width:820px){.note{display:none}.doodles svg:nth-child(n+8){display:none}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}.doodles path,.under path,.arcs path{stroke-dashoffset:0!important}mark{background-size:100% 100%}}
+`;
 
 const KELAS0 = [
   { id: 1, kode: "DSG-101", nama: "Dasar Desain Antarmuka", peng: "Raka Pratama", desk: "Prinsip tata letak, warna, dan tipografi untuk pemula.", mine: 1, st: "berlangsung" },
@@ -125,6 +154,41 @@ const A = ({ c, to, children, ...p }) => (
   <a href={"#" + to} {...p} onClick={(e) => { e.preventDefault(); c.go(to); }}>{children}</a>
 );
 const onEnter = (fn) => (e) => e.key === "Enter" && fn();
+
+/* ---------- Doodle & coretan ---------- */
+const D = [
+  { x: "36%", y: "7%", w: 40, vb: "0 0 24 24", r: 12, t: 8, g: 1, d: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z" },
+  { x: "88%", y: "10%", w: 64, vb: "0 0 64 64", r: -8, t: 10, d: "M32 32c3-4 9-2 9 4s-8 10-15 6-6-15 3-20 22-2 26 10" },
+  { x: "56%", y: "3%", w: 90, vb: "0 0 64 64", r: -4, t: 11, d: "M2 32c6-14 10 14 15 0s10 14 15 0 10 14 15 0 10 14 15 0" },
+  { x: "91%", y: "40%", w: 72, vb: "0 0 64 64", r: 14, t: 9, g: 1, d: "M8 56l4-14 30-30 10 10-30 30zM38 16l10 10M12 42l10 10" },
+  { x: "42%", y: "80%", w: 60, vb: "0 0 64 64", r: -10, t: 12, d: "M24 48h16M26 55h12M32 6a16 16 0 00-8 30c2 2 2 6 2 6h12s0-4 2-6a16 16 0 00-8-30z" },
+  { x: "62%", y: "88%", w: 90, vb: "0 0 64 64", r: 6, t: 10, d: "M4 44C20 10 42 8 58 24M58 24l-12-1M58 24l-2 12" },
+  { x: "78%", y: "68%", w: 26, vb: "0 0 16 16", r: 20, t: 7, g: 1, d: "M8 2v12M2 8h12" },
+  { x: "31%", y: "58%", w: 70, vb: "0 0 64 64", r: 8, t: 13, d: "M32 6c16-2 26 12 24 26S42 60 26 56 4 36 10 20 24 8 44 10" },
+  { x: "85%", y: "80%", w: 80, vb: "0 0 56 56", r: -6, t: 9, d: "M4 10c10-4 18-4 24 2 6-6 14-6 24-2v34c-10-4-18-4-24 2-6-6-14-6-24-2zM28 12v34" },
+  { x: "94%", y: "62%", w: 36, vb: "0 0 48 48", r: 10, t: 8, g: 1, d: "M6 26l12 12L42 8" },
+  { x: "70%", y: "27%", w: 30, vb: "0 0 24 24", r: -14, t: 9, d: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z" },
+  { x: "27%", y: "91%", w: 70, vb: "0 0 64 64", r: -3, t: 11, g: 1, d: "M2 32c6-14 10 14 15 0s10 14 15 0 10 14 15 0 10 14 15 0" },
+  { x: "51%", y: "69%", w: 22, vb: "0 0 16 16", r: -12, t: 8, g: 1, d: "M8 2v12M2 8h12" },
+];
+const Doodles = ({ light }) => (
+  <div className={`doodles ${light ? "light" : ""}`} aria-hidden="true">
+    {D.map((o, i) => (
+      <svg key={i} viewBox={o.vb} className={o.g ? "g" : ""} style={{ left: o.x, top: o.y, width: o.w, "--r": o.r + "deg", "--t": o.t + "s" }}>
+        <path pathLength="1" d={o.d} style={{ animationDelay: i * 0.15 + "s" }} />
+      </svg>
+    ))}
+  </div>
+);
+const Under = () => <svg className="under" viewBox="0 0 120 10" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 7c12-6 24 3 38-1s26 3 40-1 28 2 38-2" /></svg>;
+const Arcs = ({ note }) => (
+  <>
+    <svg className="arcs" viewBox="0 0 200 200" aria-hidden="true">
+      <path pathLength="1" d="M20 70C45 140 110 170 185 185" /><path pathLength="1" style={{ animationDelay: ".6s" }} d="M95 30C95 100 130 150 185 185" /><path pathLength="1" style={{ animationDelay: ".9s" }} d="M150 10C140 80 160 140 185 185" />
+    </svg>
+    {note && <span className="note">{note}</span>}
+  </>
+);
 
 /* ---------- Layout ---------- */
 function Shell({ c, active, children }) {
@@ -198,6 +262,7 @@ function Auth({ c, mode }) {
   };
   return (
     <div className="auth">
+      <Doodles light />
       <div className="card" onKeyDown={onEnter(submit)}>
         <div className="brand" style={{ padding: "0 0 14px" }}><span className="logo">K</span>Kelas Online</div>
         <h1>{rs ? "Atur ulang password" : reg ? "Buat akun baru" : "Masuk ke akun Anda"}</h1>
@@ -216,11 +281,6 @@ function Auth({ c, mode }) {
         <p className="sm mut" style={{ marginTop: 16, textAlign: "center" }}>
           {rs ? <A c={c} to="/masuk">Kembali ke halaman masuk</A> : reg ? <>Sudah punya akun? <A c={c} to="/masuk">Masuk</A></> : <><A c={c} to="/reset">Lupa password?</A> · <A c={c} to="/daftar">Daftar akun</A></>}
         </p>
-        {mode === "masuk" && (
-          <div className="sm mut" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
-            Coba prototipe sebagai: <button className="btn sm" onClick={() => c.enter("murid")}>Dina (Murid)</button> <button className="btn sm" onClick={() => c.enter("pengajar")}>Pak Raka (Pengajar)</button>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -231,9 +291,9 @@ function MuridHome({ c }) {
   const nx = c.tugas.find((t) => !t.sub && !t.late), ni = c.materi.findIndex((x) => !x.d);
   return (
     <Shell c={c} active="/m"><div className="wrap">
-      <h1 className="greet">Halo, <mark>Dina</mark>.</h1>
+      <h1 className="greet">Halo, <span className="nm"><mark>Dina</mark><Under /></span>.</h1>
       <p className="mut" style={{ maxWidth: 460, margin: "6px 0 22px" }}>Langkah berikutnya, tenggat, dan progres belajar Anda selalu ada di sini.</p>
-      <div className="hero"><div>
+      <div className="hero"><Arcs note="Semangat belajar!" /><div>
         <div className="lbl">Langkah berikutnya</div>
         <h2>{ni >= 0 ? `Lanjutkan materi “${c.materi[ni].t}”` : "Semua materi sudah dibuka"}</h2>
         <p className="mut">{nx ? `Selesaikan materi, lalu kumpulkan tugas “${nx.t}” sebelum tenggat.` : "Tidak ada tugas yang menunggu."}</p>
@@ -403,9 +463,9 @@ function PHome({ c }) {
   const bl = c.murid.filter((m) => m.k === "Sudah" && m.v == null);
   return (
     <Shell c={c} active="/p"><div className="wrap">
-      <h1 className="greet">Halo, <mark>Pak Raka</mark>.</h1>
+      <h1 className="greet">Halo, <span className="nm"><mark>Pak Raka</mark><Under /></span>.</h1>
       <p className="mut" style={{ maxWidth: 460, margin: "6px 0 22px" }}>Ringkasan kelas, pengumpulan, dan nilai ada di sini.</p>
-      <div className="hero"><div>
+      <div className="hero"><Arcs note="Nilai dengan teliti ya!" /><div>
         <div className="lbl">Langkah berikutnya</div><h2>Nilai {bl.length} pengumpulan yang menunggu</h2><p className="mut">Mulai dari tugas “Analisis tata letak aplikasi favorit”.</p>
         <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}><button className="btn p" onClick={() => c.go("/p/tugas/1")}>Mulai menilai →</button><button className="btn" onClick={() => c.open("kelas")}>+ Buat kelas</button></div>
       </div></div>
@@ -627,6 +687,7 @@ export default function App() {
   return (
     <div className="lms" style={{ height: "100vh" }}>
       <style>{CSS}</style>
+      {role && <Doodles />}
       {v}
       {modal && <Modal key={modal + (sel?.id || sel?.item?.id || "")} c={c} />}
       {msg && <div className="toast" role="status">{msg}</div>}
