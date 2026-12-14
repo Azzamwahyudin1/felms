@@ -62,7 +62,7 @@ pre{background:#0F172A;color:#E2E8F0;padding:16px;border-radius:10px;overflow-x:
 #app{grid-template-columns:1fr}.side{display:none}.page{padding:18px 16px 84px}.top{padding:10px 16px}.top .sr{display:none}.top .sp{flex:1}
 .mb{display:flex;position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));z-index:5}
 .mb .nav{flex-direction:column;gap:2px;font-size:11px;align-items:center;justify-content:center;padding:6px 2px}
-.two{grid-template-columns:1fr}.rd{grid-template-columns:1fr}.rs{position:fixed;inset:0 20% 0 0;z-index:7;box-shadow:4px 0 20px rgba(0,0,0,.2)}.rd.c .rs{display:none}.rd:not(.c) .rs{display:block}.rp{padding:18px 16px 40px}
+.two{grid-template-columns:1fr}.rd,.rd.c{grid-template-columns:1fr}.rd:not(.c) .rbd{display:block;position:fixed;inset:0;background:rgba(15,23,42,.4);z-index:6}.rs{position:fixed;inset:0 20% 0 0;z-index:7;box-shadow:4px 0 20px rgba(0,0,0,.2)}.rd.c .rs{display:none}.rd:not(.c) .rs{display:block}.rp{padding:18px 16px 40px}
 th,td{padding:10px 12px}.hd .btn{flex:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* tema "Halaman": indigo + emas dari logo, kertas bergaris */
@@ -90,7 +90,7 @@ th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:#F8FA
 .me{padding:12px 6px 0;border-top:1px solid rgba(255,255,255,.15)}.me .av{background:var(--gold);color:#1E1B4B}.me .xs{color:rgba(255,255,255,.65)}.me a{color:#fff;opacity:.8}}
 @media(max-width:820px){.greet{font-size:32px}.hero{flex-direction:column;align-items:flex-start;padding:22px}.hero h2{font-size:22px}}
 /* ===== coretan catatan: animasi + doodle latar ===== */
-.lms{position:relative}.lms #app,.lms .rd{position:relative;z-index:1}
+.rbd{display:none}.rp{min-width:0}.lms{position:relative}.lms #app,.lms .rd{position:relative;z-index:1}
 .doodles{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}.auth .doodles{position:absolute}
 .doodles svg{position:absolute;fill:none;stroke:#2B3A9E;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.17;animation:drift var(--t,9s) ease-in-out infinite;transform:rotate(var(--r))}
 .doodles svg.g{stroke:#D69E00;opacity:.34}.doodles path{vector-effect:non-scaling-stroke;stroke-dasharray:1;stroke-dashoffset:1;animation:draw 2.2s ease forwards}
@@ -396,6 +396,7 @@ function Reader({ c }) {
   };
   return (
     <div className={`rd ${col ? "c" : ""}`} style={{ background: "var(--bg)" }}>
+      <div className="rbd" onClick={() => setCol(true)} />
       <aside className="rs">
         <button className="btn sm g" onClick={() => c.go("/m/kelas/1")}>← Kembali ke kelas</button>
         <h2 style={{ margin: "12px 0 4px" }}>Dasar Desain Antarmuka</h2>
